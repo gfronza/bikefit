@@ -17,7 +17,7 @@ def copy_fixture(name: str, dest: Path) -> Path:
 def test_analyze_writes_report_beside_clip(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    clip = copy_fixture("hevc_240fps.mov", tmp_path / "ride.mov")
+    clip = copy_fixture("hevc_240fps_dropped.mov", tmp_path / "ride.mov")
 
     assert main(["analyze", str(clip)]) == 0
 
@@ -25,6 +25,7 @@ def test_analyze_writes_report_beside_clip(
     assert capsys.readouterr().out.strip() == str(report)
     html = report.read_text(encoding="utf-8")
     assert "240 fps" in html
+    assert "360 of 480 (25% dropped)" in html
     assert "2.00 s" in html
 
 

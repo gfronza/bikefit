@@ -1,4 +1,6 @@
-from collections.abc import Iterator
+import itertools
+import statistics
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,27 +12,42 @@ from bikefit.errors import ClipError
 # Ten minutes at 240 fps: far past the 45 s test protocol, so hitting it means a wrong file.
 MAX_FRAMES = 240 * 60 * 10
 SUFFIXES = frozenset({".mov", ".mp4"})
-# Half the 0.1% gap between 29.97 and 30 fps, yet wide enough for timestamp rounding.
-RATE_SNAP_TOLERANCE = 0.0005
+# Below the two-tick gap of a skipped frame, above one-tick jitter (9 vs 10 ticks on iPhones).
+SINGLE_TICK_SPREAD = 1.5
 # Decoders may drop a frame or two at the end; a bigger shortfall means a broken file.
 FRAME_SHORTFALL_TOLERANCE = 0.01
 
 
 @dataclass(frozen=True, slots=True)
 class Clip:
+    """A decoded clip. Time frames by `timestamps_s`: the camera may skip clock slots."""
+
     path: Path
     fps: float
     width: int
     height: int
-    frame_count: int
+    timestamps_s: tuple[float, ...]
+
+    @property
+    def frame_count(self) -> int:
+        return len(self.timestamps_s)
+
+    @property
+    def expected_frames(self) -> int:
+        """Frames the capture clock ticked for, dropped ones included."""
+        return round((self.timestamps_s[-1] - self.timestamps_s[0]) * self.fps) + 1
+
+    @property
+    def dropped_frames(self) -> int:
+        return self.expected_frames - self.frame_count
 
     @property
     def duration_s(self) -> float:
-        return self.frame_count / self.fps
+        return self.expected_frames / self.fps
 
 
 @contextmanager
-def _capture(path: Path) -> Iterator[cv2.VideoCapture]:
+def _capture(path: Path) -> Generator[cv2.VideoCapture]:
     capture = cv2.VideoCapture(str(path))
     try:
         yield capture
@@ -38,14 +55,14 @@ def _capture(path: Path) -> Iterator[cv2.VideoCapture]:
         capture.release()
 
 
-def _native_rate(frame_count: int, first_ms: float, last_ms: float) -> float:
-    # The container's average rate is skewed by decoder delay, and QuickTime's 600-tick
-    # timescale can't store 1/240 s, so measure from timestamps and snap to a whole rate.
-    measured = (frame_count - 1) * 1000 / (last_ms - first_ms)
-    nearest = round(measured)
-    if abs(measured - nearest) <= RATE_SNAP_TOLERANCE * nearest:
-        return float(nearest)
-    return measured
+def _native_rate(timestamps_s: list[float]) -> float:
+    # A gap spans one clock tick, or several when the camera skips ticks, so the tick is the
+    # median of the shortest gaps; the median absorbs one-tick jitter. Rounding strips float
+    # noise from millisecond timestamps (1/240 s would read as 239.99999999999997).
+    intervals = [later - earlier for earlier, later in itertools.pairwise(timestamps_s)]
+    shortest = min(intervals)
+    one_tick = [interval for interval in intervals if interval <= SINGLE_TICK_SPREAD * shortest]
+    return round(1 / statistics.median(one_tick), 6)
 
 
 def read_clip(path: Path) -> Clip:
@@ -57,35 +74,33 @@ def read_clip(path: Path) -> Clip:
     with _capture(path) as capture:
         if not capture.isOpened():
             raise ClipError(f"{path}: not a readable video")
-        expected_frames = capture.get(cv2.CAP_PROP_FRAME_COUNT)
-        frame_count = 0
+        declared_frames = capture.get(cv2.CAP_PROP_FRAME_COUNT)
+        timestamps_s: list[float] = []
         width = height = 0
-        first_ms = last_ms = 0.0
         # OpenCV can't tell end of file from a decode error, so the frame count check below
         # catches the latter.
-        while frame_count <= MAX_FRAMES:
+        while len(timestamps_s) <= MAX_FRAMES:
             ok, frame = capture.read()
             if not ok:
                 break
-            last_ms = capture.get(cv2.CAP_PROP_POS_MSEC)
-            if frame_count == 0:
-                first_ms = last_ms
+            if not timestamps_s:
                 # Decoded shape, not container metadata, so rotated clips report what we see.
                 height, width = frame.shape[:2]
-            frame_count += 1
+            timestamps_s.append(capture.get(cv2.CAP_PROP_POS_MSEC) / 1000)
+    frame_count = len(timestamps_s)
     if frame_count > MAX_FRAMES:
         raise ClipError(f"{path}: longer than {MAX_FRAMES} frames")
-    if frame_count < expected_frames * (1 - FRAME_SHORTFALL_TOLERANCE):
+    if frame_count < declared_frames * (1 - FRAME_SHORTFALL_TOLERANCE):
         raise ClipError(
-            f"{path}: decoded {frame_count} of {expected_frames:.0f} frames;"
+            f"{path}: decoded {frame_count} of {declared_frames:.0f} frames;"
             " the file may be truncated or damaged"
         )
-    if frame_count < 2 or last_ms <= first_ms:
+    if frame_count < 2 or timestamps_s[-1] <= timestamps_s[0]:
         raise ClipError(f"{path}: not a video (needs at least two timestamped frames)")
     return Clip(
         path=path,
-        fps=_native_rate(frame_count, first_ms, last_ms),
+        fps=_native_rate(timestamps_s),
         width=width,
         height=height,
-        frame_count=frame_count,
+        timestamps_s=tuple(timestamps_s),
     )

@@ -5,10 +5,11 @@ from bikefit.video import Clip
 
 def render_report(clip: Clip) -> str:
     """Render a self-contained HTML report: inline styles, no external resources."""
+    dropped_pct = 100 * clip.dropped_frames / clip.expected_frames
     rows = {
         "Clip": escape(clip.path.name),
         "Frame rate": f"{clip.fps:g} fps",
-        "Frames": str(clip.frame_count),
+        "Frames": f"{clip.frame_count} of {clip.expected_frames} ({dropped_pct:.0f}% dropped)",
         "Duration": f"{clip.duration_s:.2f} s",
         "Resolution": f"{clip.width} &times; {clip.height}",
     }

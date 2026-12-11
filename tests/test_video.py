@@ -7,25 +7,42 @@ from bikefit.errors import ClipError
 from bikefit.video import read_clip
 
 FIXTURES = Path(__file__).parent / "fixtures"
-HEVC_240 = FIXTURES / "hevc_240fps.mov"
+# 2 s on a 240 fps clock with 2 of every 8 frames missing, like a real iPhone slo-mo original.
+HEVC_240 = FIXTURES / "hevc_240fps_dropped.mov"
 
 
 @pytest.mark.parametrize(
-    ("name", "fps", "frames"),
+    ("name", "fps", "frames", "expected_frames"),
     [
-        ("hevc_240fps.mov", 240, 480),  # AC-14: iPhone-style 10-bit HEVC slo-mo
-        ("h264_30fps.mp4", 30, 15),
-        ("h264_29.97fps.mp4", 30000 / 1001, 15),
+        ("hevc_240fps_dropped.mov", 240, 360, 480),  # AC-14
+        ("hevc_240fps_mostly_dropped.mov", 240, 206, 480),
+        ("h264_30fps.mp4", 30, 15, 15),
+        ("h264_29.97fps.mp4", 30000 / 1001, 15, 15),
     ],
 )
-def test_reads_every_frame_at_native_frame_rate(name: str, fps: float, frames: int) -> None:
+def test_reads_native_frame_rate_and_every_frame(
+    name: str, fps: float, frames: int, expected_frames: int
+) -> None:
     clip = read_clip(FIXTURES / name)
 
-    assert (clip.fps, clip.frame_count, clip.width, clip.height) == (fps, frames, 160, 90)
+    assert clip.fps == pytest.approx(fps, rel=1e-6)
+    assert (clip.frame_count, clip.expected_frames) == (frames, expected_frames)
+    assert (clip.width, clip.height) == (160, 90)
 
 
-def test_duration_follows_frame_count_and_rate() -> None:
-    assert read_clip(HEVC_240).duration_s == 2.0
+def test_timestamps_keep_the_gaps_left_by_dropped_frames() -> None:
+    clip = read_clip(HEVC_240)
+
+    # Clock slots 1 and 2 are missing, so the second frame sits at slot 3.
+    assert clip.timestamps_s[:4] == pytest.approx([0, 3 / 240, 4 / 240, 5 / 240])
+
+
+def test_dropped_frames_count_missing_clock_slots() -> None:
+    assert read_clip(HEVC_240).dropped_frames == 120
+
+
+def test_duration_spans_the_capture_clock_not_the_frame_count() -> None:
+    assert read_clip(HEVC_240).duration_s == pytest.approx(2.0)
 
 
 def test_rejects_a_file_that_is_not_video(tmp_path: Path) -> None:
@@ -59,13 +76,13 @@ def test_rejects_a_truncated_clip(tmp_path: Path) -> None:
 
 
 def test_accepts_a_clip_at_the_frame_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(bikefit.video, "MAX_FRAMES", 480)
+    monkeypatch.setattr(bikefit.video, "MAX_FRAMES", 360)
 
-    assert read_clip(HEVC_240).frame_count == 480
+    assert read_clip(HEVC_240).frame_count == 360
 
 
 def test_rejects_a_clip_past_the_frame_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(bikefit.video, "MAX_FRAMES", 479)
+    monkeypatch.setattr(bikefit.video, "MAX_FRAMES", 359)
 
-    with pytest.raises(ClipError, match="longer than 479 frames"):
+    with pytest.raises(ClipError, match="longer than 359 frames"):
         read_clip(HEVC_240)
