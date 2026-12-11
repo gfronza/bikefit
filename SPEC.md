@@ -170,6 +170,11 @@ is slightly rolled. Every "horizontal" and "vertical" below is relative to road 
     with it.
 - **FR-14:** The system shall import a video file (MOV or MP4, H.264 or HEVC, up to 240 fps) as a
   test capture, and use the file's native frame rate.
+  - Amended 2026-12-11: the native frame rate is the capture clock's rate: one tick is the median
+    of the gaps between frame timestamps that are within 1.5× the shortest gap. Analysis times
+    each frame by its own timestamp, never by frame index ÷ rate. Reason: iPhone slo-mo
+    originals skip clock ticks; an indoor 240 fps iPhone 15 Pro clip had 30% of its frames
+    missing, so its average rate read as 167 fps.
 - **FR-15:** The system MAY watch a user-chosen folder and offer to import new video files that
   appear in it.
 
@@ -455,6 +460,9 @@ is slightly rolled. Every "horizontal" and "vertical" below is relative to road 
   180 W.
 - **AC-14:** Given an iPhone 240 fps HEVC MOV, when it is imported, then the import succeeds and
   the analysis frame rate is 240.
+  - Amended 2026-12-11: given an iPhone 240 fps HEVC MOV original in which the camera skipped
+    frames, when it is imported, then the analysis frame rate is 240, each frame keeps its own
+    timestamp, and the report shows how many frames were dropped. Reason: see FR-14.
 - **AC-15:** Given a watched folder is set, when a MOV file is copied into it, then an import
   prompt appears within 10 s.
 
