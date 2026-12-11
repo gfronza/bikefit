@@ -1,0 +1,35 @@
+[project]
+name = "bikefit"
+version = "0.1.0"
+description = "Personal markerless bike-fit tool"
+readme = "SPEC.md"
+# Capped at the newest Python that MediaPipe supports on macOS arm64.
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    # MediaPipe depends on the contrib build; plain opencv-python would clobber its cv2.
+    "opencv-contrib-python>=4.10",
+]
+
+[project.scripts]
+bikefit = "bikefit.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["mypy>=1.13", "pytest>=8.3", "ruff>=0.8"]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
