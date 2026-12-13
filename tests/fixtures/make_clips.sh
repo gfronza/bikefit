@@ -19,3 +19,8 @@ ffmpeg -y -loglevel error -f lavfi -i testsrc=size=160x90:rate=30 -frames:v 15 \
   -c:v libx264 -pix_fmt yuv420p h264_30fps.mp4
 ffmpeg -y -loglevel error -f lavfi -i testsrc=size=160x90:rate=30000/1001 -frames:v 15 \
   -c:v libx264 -pix_fmt yuv420p h264_29.97fps.mp4
+# Frame 5 lands 0.4 ms after frame 4: closer than MediaPipe's whole-millisecond timestamps allow.
+ffmpeg -y -loglevel error -f lavfi -i testsrc=size=160x90:rate=30:duration=0.5 \
+  -vf "settb=1/24000,setpts='if(eq(N\,5)\,4*800+10\,N*800)'" \
+  -fps_mode passthrough -enc_time_base 1/24000 -video_track_timescale 24000 \
+  -c:v libx264 -pix_fmt yuv420p h264_close_frames.mp4

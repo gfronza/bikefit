@@ -86,3 +86,8 @@ def test_rejects_a_clip_past_the_frame_limit(monkeypatch: pytest.MonkeyPatch) ->
 
     with pytest.raises(ClipError, match="longer than 359 frames"):
         read_clip(HEVC_240)
+
+
+def test_rejects_frames_less_than_a_millisecond_apart() -> None:
+    with pytest.raises(ClipError, match="less than 1 ms apart"):
+        read_clip(FIXTURES / "h264_close_frames.mp4")

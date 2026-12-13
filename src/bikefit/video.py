@@ -1,11 +1,12 @@
 import itertools
 import statistics
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
+from cv2.typing import MatLike
 
 from bikefit.errors import ClipError
 
@@ -97,6 +98,9 @@ def read_clip(path: Path) -> Clip:
         )
     if frame_count < 2 or timestamps_s[-1] <= timestamps_s[0]:
         raise ClipError(f"{path}: not a video (needs at least two timestamped frames)")
+    # The pose tracker takes strictly increasing whole-millisecond timestamps.
+    if any(later - earlier < 0.001 for earlier, later in itertools.pairwise(timestamps_s)):
+        raise ClipError(f"{path}: has frames less than 1 ms apart")
     return Clip(
         path=path,
         fps=_native_rate(timestamps_s),
@@ -104,3 +108,13 @@ def read_clip(path: Path) -> Clip:
         height=height,
         timestamps_s=tuple(timestamps_s),
     )
+
+
+def iter_frames(clip: Clip) -> Iterator[MatLike]:
+    """Decode the clip's frames again, in the order of `clip.timestamps_s`."""
+    with _capture(clip.path) as capture:
+        for _ in clip.timestamps_s:
+            ok, frame = capture.read()
+            if not ok:
+                raise ClipError(f"{clip.path}: changed since it was first read")
+            yield frame

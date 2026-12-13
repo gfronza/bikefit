@@ -1,10 +1,13 @@
+import base64
 from html import escape
 
+from bikefit.analysis import Analysis
 from bikefit.video import Clip
 
 
-def render_report(clip: Clip) -> str:
-    """Render a self-contained HTML report: inline styles, no external resources."""
+def render_report(clip: Clip, analysis: Analysis) -> str:
+    """Render a self-contained HTML report: inline styles and images, nothing external."""
+    tracker = analysis.tracker
     dropped_pct = 100 * clip.dropped_frames / clip.expected_frames
     rows = {
         "Clip": escape(clip.path.name),
@@ -12,8 +15,18 @@ def render_report(clip: Clip) -> str:
         "Frames": f"{clip.frame_count} of {clip.expected_frames} ({dropped_pct:.0f}% dropped)",
         "Duration": f"{clip.duration_s:.2f} s",
         "Resolution": f"{clip.width} &times; {clip.height}",
+        "Rider found": f"{analysis.tracked_frames} of {clip.frame_count} frames",
+        "Tracker": escape(f"{tracker.name} ({tracker.model})"),
+        "Tracker version": escape(tracker.version),
+        "Tracker settings": escape(", ".join(f"{k}={v}" for k, v in tracker.settings.items())),
     }
     items = "\n".join(f"<dt>{label}</dt><dd>{value}</dd>" for label, value in rows.items())
+    figures = "\n".join(
+        f'<figure><img alt="Frame at {sample.timestamp_s:.2f} s" '
+        f'src="data:image/jpeg;base64,{base64.b64encode(sample.jpeg).decode()}">'
+        f"<figcaption>{sample.timestamp_s:.2f} s</figcaption></figure>"
+        for sample in analysis.samples
+    )
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -24,6 +37,7 @@ body {{ font-family: -apple-system, system-ui, sans-serif; max-width: 40rem; mar
 dl {{ display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }}
 dt {{ font-weight: 600; }}
 dd {{ margin: 0; }}
+img {{ width: 100%; }}
 </style>
 </head>
 <body>
@@ -31,6 +45,8 @@ dd {{ margin: 0; }}
 <dl>
 {items}
 </dl>
+<h2>Sample frames</h2>
+{figures}
 </body>
 </html>
 """
