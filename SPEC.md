@@ -631,6 +631,11 @@ NFR-5 (scale) is a statement of scope and has no test.
    rider profile (e.g. half the hip width)? It affects only the KOPS offset.
 2. **Analysis throughput.** Can MediaPipe's heavy model meet NFR-2 at 240 fps on your Mac? If not,
    is analyzing every second frame of a 240 fps clip acceptable?
+   - Amended 2026-12-13: answered: yes. Analyze every frame with the heavy model on the CPU
+     delegate; no frame skipping. On a 45 s window of a real 1080p 240 fps iPhone clip (M5 Pro),
+     heavy took 11.7 ms per frame, so a full 10,800-frame capture needs about 132 s of the
+     12-minute NFR-2 budget. The GPU delegate was no faster for heavy and slower for lite.
+     Method: `spikes/pose_throughput.py`.
 3. **Ground truth for repeatability.** NFR-3 measures consistency, not absolute accuracy. Do you
    also want an absolute check (e.g. goniometer readings at a held static pose), and with what
    tolerance?
