@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import cv2
 from cv2.typing import MatLike
 
+from bikefit.strokes import Stroke, detect_strokes
 from bikefit.tracking import Joint, Pose, Tracker, TrackerInfo
 from bikefit.video import Clip, iter_frames
 
@@ -28,6 +29,7 @@ class Analysis:
     poses: tuple[Pose | None, ...]
     """One entry per frame, aligned with `Clip.timestamps_s`."""
     samples: tuple[SampleFrame, ...]
+    strokes: tuple[Stroke, ...]
 
     @property
     def tracked_frames(self) -> int:
@@ -35,7 +37,7 @@ class Analysis:
 
 
 def analyze(clip: Clip, tracker: Tracker) -> Analysis:
-    """Track the rider in every frame and keep evenly spaced frames with the skeleton drawn."""
+    """Track the rider in every frame, split pedal strokes, and keep skeleton sample frames."""
     last = clip.frame_count - 1
     sample_at = {round(i * last / (SAMPLE_COUNT - 1)) for i in range(SAMPLE_COUNT)}
     poses: list[Pose | None] = []
@@ -47,7 +49,12 @@ def analyze(clip: Clip, tracker: Tracker) -> Analysis:
         poses.append(pose)
         if index in sample_at:
             samples.append(SampleFrame(timestamp_s, _sample_jpeg(frame, pose, clip)))
-    return Analysis(tracker=tracker.info, poses=tuple(poses), samples=tuple(samples))
+    return Analysis(
+        tracker=tracker.info,
+        poses=tuple(poses),
+        samples=tuple(samples),
+        strokes=detect_strokes(clip.timestamps_s, poses),
+    )
 
 
 def _sample_jpeg(frame: MatLike, pose: Pose | None, clip: Clip) -> bytes:

@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 
 import cv2
@@ -6,6 +7,7 @@ import pytest
 from cv2.typing import MatLike
 
 from bikefit.analysis import analyze
+from bikefit.strokes import median_cadence_rpm
 from bikefit.tracking import Joint, Landmark, Pose, TrackerInfo
 from bikefit.video import Clip, read_clip
 
@@ -23,6 +25,21 @@ class FixedPoseTracker:
         centre = Landmark(x=width / 2, y=height / 2, visibility=1.0)
         joints: dict[Joint, Landmark] = dict.fromkeys(Joint, centre)
         joints[Joint.HIP] = Landmark(x=timestamp_s, y=0.0, visibility=1.0)
+        return joints
+
+
+class CirclingAnkleTracker:
+    """Ankle turns once every 0.5 s of capture time, with the hip up and behind it."""
+
+    info = INFO
+
+    def track(self, frame: MatLike, timestamp_s: float) -> Pose | None:
+        angle = 2 * math.pi * timestamp_s / 0.5
+        joints = dict.fromkeys(Joint, Landmark(x=40.0, y=0.0, visibility=1.0))
+        joints[Joint.KNEE] = Landmark(x=60.0, y=40.0, visibility=1.0)
+        joints[Joint.ANKLE] = Landmark(
+            x=80 + 25 * math.sin(angle), y=60 + 25 * math.cos(angle), visibility=1.0
+        )
         return joints
 
 
@@ -46,6 +63,15 @@ def test_tracks_every_frame_at_its_own_timestamp(clip_240: Clip) -> None:
     assert second is not None
     # The second frame follows two dropped ones, so it sits three ticks in.
     assert second[Joint.HIP].x == pytest.approx(3 / 240)
+
+
+def test_splits_strokes_by_capture_time_not_frame_number(clip_240: Clip) -> None:
+    analysis = analyze(clip_240, CirclingAnkleTracker())
+
+    # 2 s at 0.5 s per turn: 3 whole strokes at 120 rpm. A quarter of the frames are
+    # dropped, so timing by frame number would read 160 rpm.
+    assert len(analysis.strokes) == 3
+    assert median_cadence_rpm(analysis.strokes) == pytest.approx(120, abs=1)
 
 
 def test_keeps_six_evenly_spaced_samples_including_first_and_last(clip_240: Clip) -> None:

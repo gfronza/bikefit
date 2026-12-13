@@ -2,12 +2,14 @@ import base64
 from html import escape
 
 from bikefit.analysis import Analysis
+from bikefit.strokes import median_cadence_rpm
 from bikefit.video import Clip
 
 
 def render_report(clip: Clip, analysis: Analysis) -> str:
     """Render a self-contained HTML report: inline styles and images, nothing external."""
     tracker = analysis.tracker
+    cadence = median_cadence_rpm(analysis.strokes)
     dropped_pct = 100 * clip.dropped_frames / clip.expected_frames
     rows = {
         "Clip": escape(clip.path.name),
@@ -16,6 +18,8 @@ def render_report(clip: Clip, analysis: Analysis) -> str:
         "Duration": f"{clip.duration_s:.2f} s",
         "Resolution": f"{clip.width} &times; {clip.height}",
         "Rider found": f"{analysis.tracked_frames} of {clip.frame_count} frames",
+        "Pedal strokes": str(len(analysis.strokes)),
+        "Median cadence": "none detected" if cadence is None else f"{cadence:.0f} rpm",
         "Tracker": escape(f"{tracker.name} ({tracker.model})"),
         "Tracker version": escape(tracker.version),
         "Tracker settings": escape(", ".join(f"{k}={v}" for k, v in tracker.settings.items())),
