@@ -5,6 +5,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import nullcontext
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import override
@@ -17,7 +18,8 @@ from PySide6.QtWidgets import QApplication, QTabWidget
 from test_analysis import FIXTURES, INFO, CirclingAnkleTracker
 from test_claude import unreachable
 from test_clips import stored
-from test_recommendations import GOOD, GOOD_ITEMS, MODEL, FakeClaude, streamed
+from test_recommendations import GOOD, GOOD_ITEMS, MODEL, FakeClaude, record, streamed
+from test_storage import CALIBRATION
 
 from bikefit.app import MainWindow
 from bikefit.bike import Bike, Geometry
@@ -25,8 +27,9 @@ from bikefit.calibration import Pixel, Point
 from bikefit.claude import ClaudeCall, save_api_key
 from bikefit.clips import clip_usage_bytes, delete_clip
 from bikefit.errors import StorageError
+from bikefit.fit_test import FitTest
 from bikefit.fit_test_page import FitTestPage
-from bikefit.metrics import Metric
+from bikefit.metrics import Metric, Summary
 from bikefit.presets import install_presets
 from bikefit.profile import Discipline, Profile
 from bikefit.recommendations import Recommendations
@@ -858,8 +861,7 @@ def test_an_offline_test_is_saved_and_its_recommendations_regenerated_later(
     assert not page.regenerate_button.isEnabled()
     wait_idle(page)
     assert page.claude_status.text() == (
-        "No recommendations: Claude declined to recommend changes."
-        " Regenerate them once that's fixed."
+        "No recommendations: Claude declined to answer. Regenerate them once that's fixed."
     )
     assert storage.latest_analysis(test_id).recommendations is None
     assert len(storage.claude_calls()) == 1  # a refusal is still paid for
@@ -930,3 +932,150 @@ def test_the_test_is_saved_before_claude_answers(
     answer.set()
     wait_idle(page)
     assert storage.latest_analysis(test_id).recommendations == Recommendations(MODEL, GOOD_ITEMS)
+
+
+def test_two_selected_tests_are_explained_with_claude(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-33, AC-32
+    save_api_key("sk-ant-test")
+    fakes.claude = FakeClaude(
+        streamed(
+            {
+                "summary": "A shorter stem.",
+                "setup_changes": [{"field": "stem_length_mm", "explanation": "Less reach."}],
+                "classification_changes": [{"metric": "knee_bdc", "explanation": "Not the stem."}],
+            }
+        )
+    )
+    bike_id = storage.add_bike(TERRAVOX)
+    first = storage.add_test(
+        FitTest(bike_id, NOW, "A.MOV", None, Setup(180, stem_length_mm=100), CALIBRATION),
+        record(),  # knee 140.0: within the gravel 140-150
+    )
+    second = storage.add_test(
+        FitTest(
+            bike_id,
+            NOW + timedelta(days=1),
+            "B.MOV",
+            None,
+            Setup(180, stem_length_mm=90),
+            CALIBRATION,
+        ),
+        replace(record(), metrics={Metric.KNEE_BDC: Summary(138.0, 2.0)}),
+    )
+    page = page_for(storage, data_dir, fakes)
+    assert not page.explain_button.isEnabled()
+    page.tests.item(1).setSelected(True)
+    assert not page.explain_button.isEnabled()  # one test isn't a comparison
+    page.tests.item(0).setSelected(True)
+    assert page.explain_button.isEnabled()
+
+    page.explain_button.click()
+    wait_idle(page)
+
+    assert page.claude_status.text() == "Explanation opened."
+    (url,) = fakes.opened
+    assert Path(url.toLocalFile()) == data_dir / "reports" / f"explanation-{first}-{second}.html"
+    html = Path(url.toLocalFile()).read_text(encoding="utf-8")
+    assert "<tr><td>Stem length</td><td>100 mm</td><td>90 mm</td><td>Less reach.</td></tr>" in html
+    assert (
+        "<tr><td>Knee angle at BDC</td><td>within</td><td>below</td><td>Not the stem.</td></tr>"
+        in html
+    )
+    assert [call.purpose for call in storage.claude_calls()] == ["test explanation"]
+
+
+def test_a_failed_explanation_says_why(storage: Storage, data_dir: Path, fakes: Fakes) -> None:
+    save_api_key("sk-ant-test")
+    fakes.claude = FakeClaude(unreachable)
+    bike_id = storage.add_bike(TERRAVOX)
+    for day in range(2):
+        storage.add_test(
+            FitTest(bike_id, NOW + timedelta(days=day), "A.MOV", None, Setup(180), CALIBRATION),
+            record(),
+        )
+    page = page_for(storage, data_dir, fakes)
+    page.tests.selectAll()
+
+    page.explain_button.click()
+    wait_idle(page)
+
+    assert page.claude_status.text() == (
+        "No explanation: can't reach the Claude API; check the network connection."
+    )
+    assert fakes.opened == []
+    assert page.explain_button.isEnabled()
+
+
+def three_tests(storage: Storage) -> None:
+    bike_id = storage.add_bike(TERRAVOX)
+    for day in range(3):
+        storage.add_test(
+            FitTest(bike_id, NOW + timedelta(days=day), "A.MOV", None, Setup(180), CALIBRATION),
+            record(),
+        )
+
+
+def single_test_buttons(page: FitTestPage) -> list[bool]:
+    return [
+        button.isEnabled()
+        for button in (page.report_button, page.regenerate_button, page.reanalyze_button)
+    ]
+
+
+def test_single_test_actions_need_exactly_one_selected_test(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    three_tests(storage)
+    page = page_for(storage, data_dir, fakes)
+    page.tests.setCurrentRow(2)
+    assert page.report_button.isEnabled() and page.regenerate_button.isEnabled()
+
+    page.tests.item(0).setSelected(True)
+    assert single_test_buttons(page) == [False, False, False]
+    assert page.explain_button.isEnabled()
+    page.tests.item(1).setSelected(True)
+    assert not page.explain_button.isEnabled()  # three tests aren't a pair
+    for row in range(3):
+        page.tests.item(row).setSelected(False)  # a ⌘-click deselect leaves a current row
+    assert page.tests.currentItem() is not None
+    assert single_test_buttons(page) == [False, False, False]
+    assert not page.explain_button.isEnabled()
+
+
+def test_an_unusable_explanation_is_still_recorded_and_the_page_locked_meanwhile(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-35
+    save_api_key("sk-ant-test")
+    answer = threading.Event()
+
+    def slow(request: httpx2.Request) -> httpx2.Response:
+        assert answer.wait(10), "the test never let Claude answer"
+        return streamed({"summary": "?", "setup_changes": [], "classification_changes": []})(
+            request
+        )
+
+    fakes.claude = FakeClaude(slow)
+    three_tests(storage)
+    storage.add_test(
+        FitTest(
+            1, NOW + timedelta(days=5), "B.MOV", None, Setup(180, stem_length_mm=90), CALIBRATION
+        ),
+        record(),
+    )
+    page = page_for(storage, data_dir, fakes)
+    page.tests.setCurrentRow(2)
+    page.tests.item(3).setSelected(True)
+
+    page.explain_button.click()
+    assert not page.explain_button.isEnabled()
+    assert not page.import_button.isEnabled()
+    answer.set()
+    wait_idle(page)
+
+    assert page.claude_status.text() == (
+        "No explanation: Claude's answer can't be used (setup fields explained [],"
+        " changed ['stem_length_mm'])."
+    )
+    assert fakes.opened == []
+    assert [call.purpose for call in storage.claude_calls()] == ["test explanation"]

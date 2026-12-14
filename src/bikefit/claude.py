@@ -1,9 +1,11 @@
 """The Claude connection: API key (FR-40), model ID (FR-41) and a record of every call (FR-35)."""
 
+import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 import anthropic
 import keyring
@@ -21,6 +23,7 @@ KEYCHAIN_SERVICE = "BikeFit"
 KEYCHAIN_ACCOUNT = "anthropic-api-key"
 ENV_KEY = "ANTHROPIC_API_KEY"
 CHECK_TIMEOUT_S = 30.0
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 type ClientFactory = Callable[[str], anthropic.Anthropic]
 
@@ -136,3 +139,71 @@ def calls_in(
         for hop in iterations
         if isinstance(hop, BetaMessageIterationUsage | BetaFallbackMessageIterationUsage)
     )
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    data: Any
+    """The JSON Claude wrote, in the shape of the schema it was given."""
+    model: str
+    """The model that wrote it, which a refusal fallback may have changed."""
+    calls: tuple[ClaudeCall, ...]
+
+
+def ask_json(
+    *,
+    purpose: str,
+    system: str,
+    content: str,
+    schema: dict[str, Any],
+    max_tokens: int,
+    model: str,
+    now: Callable[[], datetime],
+    make_client: ClientFactory,
+) -> Answer:
+    """One streamed call whose answer must follow `schema` (structured outputs)."""
+    try:
+        with make_client(require_key()).beta.messages.stream(
+            model=model,
+            max_tokens=max_tokens,
+            system=system,
+            messages=[{"role": "user", "content": content}],
+            output_config={"effort": "high", "format": {"type": "json_schema", "schema": schema}},
+            # A declined request is re-run on another model rather than lost.
+            betas=[FALLBACK_BETA],
+            fallbacks="default",
+        ) as stream:
+            message = stream.get_final_message()
+    except anthropic.APIError as err:
+        raise explain(err, model) from err
+    calls = calls_in(message, purpose, now)
+    if message.stop_reason == "refusal":
+        raise UnusableAnswer("Claude declined to answer", calls)
+    if message.stop_reason == "max_tokens":
+        raise UnusableAnswer("Claude's answer was cut off", calls)
+    text = "".join(block.text for block in message.content if block.type == "text")
+    try:
+        data = json.loads(text)
+    except ValueError as err:
+        raise UnusableAnswer(f"Claude's answer can't be used ({err})", calls) from err
+    return Answer(data, message.model, calls)
+
+
+@dataclass(frozen=True, slots=True)
+class Outcome[T]:
+    value: T | None
+    problem: str | None
+    """Why there's no value (FR-34); None when there is one."""
+    calls: tuple[ClaudeCall, ...]
+    """What Claude was paid for, to record even when the answer is unusable (FR-35)."""
+
+
+def settle[T](ask: Callable[[], tuple[T, tuple[ClaudeCall, ...]]]) -> Outcome[T]:
+    """Run a Claude request, turning its failure into a reason instead of an exception."""
+    try:
+        value, calls = ask()
+    except UnusableAnswer as err:
+        return Outcome(None, str(err), err.calls)
+    except ClaudeError as err:
+        return Outcome(None, str(err), ())
+    return Outcome(value, None, calls)

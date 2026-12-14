@@ -10,20 +10,17 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-import anthropic
-
 from bikefit.bike import Geometry
 from bikefit.calibration import BikeMeasurements
 from bikefit.claude import (
     ClaudeCall,
     ClientFactory,
+    Outcome,
     UnusableAnswer,
-    calls_in,
+    ask_json,
     client_for,
-    explain,
-    require_key,
+    settle,
 )
-from bikefit.errors import ClaudeError
 from bikefit.metrics import Metric, Summary
 from bikefit.presets import Preset
 from bikefit.profile import Profile
@@ -31,7 +28,6 @@ from bikefit.setup_snapshot import Setup
 
 # NFR-9 caps Claude at US$0.50 a test: 20,000 output tokens are US$0.40 on Opus 5.5.
 MAX_TOKENS = 20000
-FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
 class Parameter(StrEnum):
@@ -143,15 +139,6 @@ class Recommendations:
     """Most important first. Exactly one is the next change, unless there are none."""
 
 
-@dataclass(frozen=True, slots=True)
-class Outcome:
-    recommendations: Recommendations | None
-    problem: str | None
-    """Why there are no recommendations (FR-34); None when there are."""
-    calls: tuple[ClaudeCall, ...]
-    """What Claude was paid for, to record even when the answer is unusable (FR-35)."""
-
-
 def fit_facts(
     metrics: Mapping[Metric, Summary],
     preset: Preset,
@@ -208,48 +195,27 @@ def fit_facts(
 
 def recommend(
     facts: str, model: str, now: Callable[[], datetime], make_client: ClientFactory = client_for
-) -> Outcome:
+) -> Outcome[Recommendations]:
     """Ask Claude; on any failure, say why instead of raising, so the test is still saved."""
-    try:
-        recommendations, calls = _ask(facts, model, now, make_client)
-    except UnusableAnswer as err:
-        return Outcome(None, str(err), err.calls)
-    except ClaudeError as err:
-        return Outcome(None, str(err), ())
-    return Outcome(recommendations, None, calls)
 
-
-def _ask(
-    facts: str, model: str, now: Callable[[], datetime], make_client: ClientFactory
-) -> tuple[Recommendations, tuple[ClaudeCall, ...]]:
-    try:
-        with make_client(require_key()).beta.messages.stream(
-            model=model,
-            max_tokens=MAX_TOKENS,
+    def ask() -> tuple[Recommendations, tuple[ClaudeCall, ...]]:
+        answer = ask_json(
+            purpose="recommendations",
             system=SYSTEM,
-            messages=[{"role": "user", "content": facts}],
-            output_config={
-                "effort": "high",
-                "format": {"type": "json_schema", "schema": SCHEMA},
-            },
-            # A declined request is re-run on another model rather than lost.
-            betas=[FALLBACK_BETA],
-            fallbacks="default",
-        ) as stream:
-            message = stream.get_final_message()
-    except anthropic.APIError as err:
-        raise explain(err, model) from err
-    calls = calls_in(message, "recommendations", now)
-    if message.stop_reason == "refusal":
-        raise UnusableAnswer("Claude declined to recommend changes", calls)
-    if message.stop_reason == "max_tokens":
-        raise UnusableAnswer("Claude's answer was cut off", calls)
-    text = "".join(block.text for block in message.content if block.type == "text")
-    try:
-        items = parse_items(json.loads(text)["recommendations"])
-    except (ValueError, KeyError, TypeError) as err:
-        raise UnusableAnswer(f"Claude's answer can't be used ({err})", calls) from err
-    return Recommendations(message.model, items), calls
+            content=facts,
+            schema=SCHEMA,
+            max_tokens=MAX_TOKENS,
+            model=model,
+            now=now,
+            make_client=make_client,
+        )
+        try:
+            items = parse_items(answer.data["recommendations"])
+        except (ValueError, KeyError, TypeError) as err:
+            raise UnusableAnswer(f"Claude's answer can't be used ({err})", answer.calls) from err
+        return Recommendations(answer.model, items), answer.calls
+
+    return settle(ask)
 
 
 def parse_items(data: object) -> tuple[Recommendation, ...]:

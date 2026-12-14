@@ -32,8 +32,8 @@ MEASURED_CHANGE_MM = 5
 
 
 @dataclass(frozen=True, slots=True)
-class PreviousTest:
-    """What a comparison needs from the bike's previous test."""
+class FitTestSummary:
+    """What a comparison needs from a test."""
 
     created_at: datetime
     setup: Setup

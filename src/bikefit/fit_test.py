@@ -9,13 +9,13 @@ from pathlib import Path
 from bikefit.analysis import analyze
 from bikefit.bike import Bike
 from bikefit.calibration import Calibration
-from bikefit.claude import ClientFactory, client_for
-from bikefit.comparison import PreviousTest
+from bikefit.claude import ClientFactory, Outcome, client_for
+from bikefit.comparison import FitTestSummary
 from bikefit.errors import StorageError
 from bikefit.metrics import Metric, Summary, summarize
 from bikefit.presets import load_preset
 from bikefit.profile import Profile
-from bikefit.recommendations import Outcome, Recommendations, fit_facts, recommend
+from bikefit.recommendations import Recommendations, fit_facts, recommend
 from bikefit.report import render_report
 from bikefit.setup_snapshot import Setup
 from bikefit.strokes import median_cadence_rpm
@@ -62,7 +62,7 @@ def analyze_for_test(
     setup: Setup,
     calibration: Calibration,
     profile: Profile | None,
-    previous: PreviousTest | None,
+    previous: FitTestSummary | None,
     presets_dir: Path,
     track_with: TrackerFactory,
     now: Callable[[], datetime],
@@ -110,7 +110,7 @@ def recommend_for(
     model: str,
     now: Callable[[], datetime],
     make_client: ClientFactory = client_for,
-) -> Outcome:
+) -> Outcome[Recommendations]:
     """FR-29: Claude's recommendations for an analysis, or why there are none."""
     if not record.metrics:
         return Outcome(None, "no usable strokes to base them on", ())

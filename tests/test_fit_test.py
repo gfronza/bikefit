@@ -12,7 +12,7 @@ from test_analysis import FIXTURES, INFO, CirclingAnkleTracker
 from bikefit.analysis import analyze
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import Calibration, Point
-from bikefit.comparison import PreviousTest
+from bikefit.comparison import FitTestSummary
 from bikefit.errors import SetupError, StorageError
 from bikefit.fit_test import analyze_for_test, profile_flags, store_clip
 from bikefit.metrics import Metric, Summary
@@ -93,7 +93,7 @@ def test_the_report_has_every_section_in_one_file(tmp_path: Path) -> None:  # AC
         saddle_model="Argo <Pro>",
         notes="Day 1.\nCleats & pedals.",
     )
-    previous = PreviousTest(
+    previous = FitTestSummary(
         datetime(2026, 12, 7, 18, 5, tzinfo=UTC),
         dataclasses.replace(setup, stem_length_mm=110),
         CALIBRATION.measurements,

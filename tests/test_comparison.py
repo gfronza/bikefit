@@ -7,7 +7,7 @@ from test_report import strokes_analysis
 
 from bikefit.analysis import MeasuredStroke
 from bikefit.calibration import Calibration, Point
-from bikefit.comparison import PreviousTest, multiple_changes_warning, power_mismatch_warning
+from bikefit.comparison import FitTestSummary, multiple_changes_warning, power_mismatch_warning
 from bikefit.metrics import Metric, Summary
 from bikefit.report import render_report
 from bikefit.setup_snapshot import Setup
@@ -89,7 +89,7 @@ def test_warns_when_the_test_powers_differ_by_more_than_5_w(power: int, warned: 
 
 
 def test_the_report_compares_setup_and_every_metric_with_the_previous_test() -> None:  # AC-26
-    previous = PreviousTest(
+    previous = FitTestSummary(
         created_at=datetime(2026, 12, 7, 18, 5, tzinfo=UTC),
         setup=BEFORE,
         measurements=MEASURED,
@@ -135,7 +135,7 @@ def test_the_report_compares_setup_and_every_metric_with_the_previous_test() -> 
 
 
 def test_the_comparison_change_matches_the_medians_shown() -> None:
-    previous = PreviousTest(
+    previous = FitTestSummary(
         datetime(2026, 12, 7, tzinfo=UTC), BEFORE, MEASURED, {Metric.KNEE_BDC: Summary(9.44, 0.0)}
     )
     analysis = strokes_analysis(detected=1, usable=1)
@@ -157,7 +157,7 @@ def test_a_first_test_has_no_comparison() -> None:
 
 
 def test_a_measured_change_matches_the_values_shown() -> None:
-    previous = PreviousTest(
+    previous = FitTestSummary(
         datetime(2026, 12, 7, tzinfo=UTC), BEFORE, raised(POINTS, 0.4).measurements, {}
     )
     after = dataclasses.replace(BEFORE, stem_length_mm=110.0)

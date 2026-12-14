@@ -29,10 +29,11 @@ from PySide6.QtWidgets import (
 from bikefit.background import Job
 from bikefit.calibration import Calibration, Pixel, Point
 from bikefit.calibration_view import click_points
-from bikefit.claude import ClientFactory, client_for
+from bikefit.claude import ClientFactory, Outcome, client_for
 from bikefit.clips import delete_clip
-from bikefit.comparison import PreviousTest
+from bikefit.comparison import FitTestSummary
 from bikefit.errors import BikefitError, FormError, StorageError
+from bikefit.explanation import Explanation, explain_tests, render_explanation
 from bikefit.fit_test import (
     AnalysisRecord,
     FitTest,
@@ -44,7 +45,8 @@ from bikefit.fit_test import (
 )
 from bikefit.forms import parse_number
 from bikefit.mediapipe_tracker import MediaPipeTracker
-from bikefit.recommendations import Outcome
+from bikefit.presets import Preset, load_preset
+from bikefit.recommendations import Recommendations
 from bikefit.report import complete_report
 from bikefit.setup_snapshot import Setup
 from bikefit.storage import Storage
@@ -142,6 +144,9 @@ class FitTestPage(QWidget):
         self.trends_button = QPushButton("View trends")
         self.reanalyze_button = QPushButton("Re-analyze")
         self.regenerate_button = QPushButton("Regenerate recommendations")
+        self.explain_button = QPushButton("Explain differences")
+        self.explain_button.setToolTip("Select two tests (⌘-click) to compare.")
+        self.tests.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.delete_clip_button = QPushButton("Delete clip")
 
         form = QFormLayout()
@@ -166,6 +171,7 @@ class FitTestPage(QWidget):
         history.addWidget(self.trends_button)
         history.addWidget(self.reanalyze_button)
         history.addWidget(self.regenerate_button)
+        history.addWidget(self.explain_button)
         history.addWidget(self.delete_clip_button)
         layout = QHBoxLayout(self)
         layout.addLayout(form, stretch=1)
@@ -179,8 +185,9 @@ class FitTestPage(QWidget):
         self.trends_button.clicked.connect(self.view_trends)
         self.reanalyze_button.clicked.connect(self.reanalyze)
         self.regenerate_button.clicked.connect(self.regenerate)
+        self.explain_button.clicked.connect(self.explain_differences)
+        self.tests.itemSelectionChanged.connect(self._update_buttons)
         self.delete_clip_button.clicked.connect(self.delete_clip)
-        self.tests.currentItemChanged.connect(self._update_buttons)
         self.wheelbase_mm.textChanged.connect(self._wheelbase_changed)
         self.refresh_bikes()
         self._update_buttons()
@@ -199,7 +206,7 @@ class FitTestPage(QWidget):
         elif chosen is not None:
             self._update_prefill(chosen)
             # Clips may have been pruned on another tab.
-            item = self.tests.currentItem()
+            item = self._selected_test()
             self._list_tests(None if item is None else item.data(Qt.ItemDataRole.UserRole))
         self._update_buttons()
 
@@ -285,7 +292,7 @@ class FitTestPage(QWidget):
 
     def reanalyze(self) -> None:
         """FR-38: a new analysis version from the stored clip, earlier ones kept."""
-        item = self.tests.currentItem()
+        item = self._selected_test()
         bike_id = self.bike.currentData()
         assert item is not None and bike_id is not None, "the button needs a test"
         test_id = item.data(Qt.ItemDataRole.UserRole)
@@ -329,7 +336,7 @@ class FitTestPage(QWidget):
 
     def regenerate(self) -> None:
         """FR-34: ask Claude again for the latest analysis of a test, without the clip."""
-        item = self.tests.currentItem()
+        item = self._selected_test()
         assert item is not None, "the button needs a test"
         self._ask_claude(item.data(Qt.ItemDataRole.UserRole))
 
@@ -344,7 +351,7 @@ class FitTestPage(QWidget):
         profile = self._storage.load_profile()
         model = self._storage.model_id()
 
-        def work(progress: Progress) -> Outcome:
+        def work(progress: Progress) -> Outcome[Recommendations]:
             # Runs on the worker thread: everything it reads was loaded above.
             return recommend_for(
                 record,
@@ -359,47 +366,82 @@ class FitTestPage(QWidget):
             )
 
         def save(result: object) -> None:
-            outcome = cast(Outcome, result)
+            outcome = cast(Outcome[Recommendations], result)
             self._record(outcome)
-            if outcome.recommendations is None:
+            if outcome.value is None:
                 return
             try:
-                self._storage.set_recommendations(test_id, outcome.recommendations)
+                self._storage.set_recommendations(test_id, outcome.value)
             except StorageError as err:
                 self.claude_status.setText(f"Recommendations not saved: {err}.")
 
         self.claude_status.setText("Asking Claude for recommendations…")
         self._run(work, save)
 
-    def _record(self, outcome: Outcome) -> None:
-        """Log what Claude was paid for (FR-35) and say how it went."""
-        try:
-            for call in outcome.calls:
-                self._storage.add_claude_call(call)
-        except StorageError as err:
-            self.claude_status.setText(f"Claude call not recorded: {err}.")
+    def _record(self, outcome: Outcome[Recommendations]) -> None:
+        if not self._record_calls(outcome):
             return
-        if outcome.recommendations is None:
+        if outcome.value is None:
             self.claude_status.setText(
                 f"No recommendations: {outcome.problem}. Regenerate them once that's fixed."
             )
         else:
             self.claude_status.setText("Recommendations are in the report.")
 
-    def _previous_test(self, bike_id: int, before: int | None) -> PreviousTest | None:
+    def _record_calls(self, outcome: Outcome[object]) -> bool:
+        """Log what Claude was paid for (FR-35); False, with the reason shown, if it can't be."""
+        try:
+            for call in outcome.calls:
+                self._storage.add_claude_call(call)
+        except StorageError as err:
+            self.claude_status.setText(f"Claude call not recorded: {err}.")
+            return False
+        return True
+
+    def explain_differences(self) -> None:
+        """FR-33: Claude explains what changed between the two selected tests."""
+        bike_id = self.bike.currentData()
+        selected = sorted(
+            item.data(Qt.ItemDataRole.UserRole) for item in self.tests.selectedItems()
+        )
+        assert bike_id is not None and len(selected) == 2, "the button needs two tests"
+        earlier, later = (self._summary(bike_id, test_id) for test_id in selected)
+        bike = self._storage.load_bikes()[bike_id]
+        model = self._storage.model_id()
+
+        def work(progress: Progress) -> tuple[Preset, Outcome[Explanation]]:
+            preset = load_preset(self._data_dir / "presets", bike.preset)
+            outcome = explain_tests(earlier, later, preset, model, self._clock, self._make_client)
+            return preset, outcome
+
+        def show(result: object) -> None:
+            preset, outcome = cast(tuple[Preset, Outcome[Explanation]], result)
+            if not self._record_calls(outcome):
+                return
+            if outcome.value is None:
+                self.claude_status.setText(f"No explanation: {outcome.problem}.")
+                return
+            page = render_explanation(bike.name, earlier, later, preset, outcome.value)
+            self._open_page(f"explanation-{selected[0]}-{selected[1]}.html", page)
+            self.claude_status.setText("Explanation opened.")
+
+        self.claude_status.setText("Asking Claude to explain the differences…")
+        self._run(work, show)
+
+    def _summary(self, bike_id: int, test_id: int) -> FitTestSummary:
+        test = self._storage.load_tests(bike_id)[test_id]
+        metrics = self._storage.latest_analysis(test_id).metrics
+        return FitTestSummary(test.created_at, test.setup, test.calibration.measurements, metrics)
+
+    def _previous_test(self, bike_id: int, before: int | None) -> FitTestSummary | None:
         """The bike's test made before test `before`, or its latest test for a new one."""
         tests = self._storage.load_tests(bike_id)
         if not (earlier := [i for i in tests if before is None or i < before]):
             return None
-        test_id = max(earlier)
-        metrics = self._storage.latest_analysis(test_id).metrics
-        previous = tests[test_id]
-        return PreviousTest(
-            previous.created_at, previous.setup, previous.calibration.measurements, metrics
-        )
+        return self._summary(bike_id, max(earlier))
 
     def view_report(self) -> None:
-        item = self.tests.currentItem()
+        item = self._selected_test()
         assert item is not None, "the button needs a test"
         test_id = item.data(Qt.ItemDataRole.UserRole)
         record = self._storage.latest_analysis(test_id)
@@ -408,7 +450,7 @@ class FitTestPage(QWidget):
         )
 
     def delete_clip(self) -> None:
-        item = self.tests.currentItem()
+        item = self._selected_test()
         assert item is not None, "the button needs a test"
         test_id = item.data(Qt.ItemDataRole.UserRole)
         question = f"Delete the clip of {item.text()}? The test and its report are kept."
@@ -565,6 +607,12 @@ class FitTestPage(QWidget):
         self.status.setText(f"Failed: {message}.")
         self._update_buttons()
 
+    def _selected_test(self) -> QListWidgetItem | None:
+        """The one selected test that single-test actions apply to; None unless exactly one
+        is selected, since with several the last-clicked row isn't visibly the target."""
+        selected = self.tests.selectedItems()
+        return selected[0] if len(selected) == 1 else None
+
     def _update_buttons(self) -> None:
         idle = self._job is None
         has_bike = self.bike.currentData() is not None
@@ -574,10 +622,11 @@ class FitTestPage(QWidget):
         self.analyze_button.setEnabled(
             idle and has_bike and self._clip is not None and self._calibration is not None
         )
-        self.report_button.setEnabled(self.tests.currentItem() is not None)
+        self.report_button.setEnabled(self._selected_test() is not None)
         self.trends_button.setEnabled(self.tests.count() > 0)
-        item = self.tests.currentItem()
+        item = self._selected_test()
         has_clip = item is not None and bool(item.data(_HAS_CLIP_ROLE))
         self.reanalyze_button.setEnabled(idle and has_clip)  # AC-35: not without the clip
         self.delete_clip_button.setEnabled(idle and has_clip)
         self.regenerate_button.setEnabled(idle and item is not None)
+        self.explain_button.setEnabled(idle and len(self.tests.selectedItems()) == 2)

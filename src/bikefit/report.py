@@ -7,7 +7,7 @@ from bikefit.calibration import BikeMeasurements, Calibration
 from bikefit.comparison import (
     MEASURED_FIELDS,
     SETUP_FIELDS,
-    PreviousTest,
+    FitTestSummary,
     multiple_changes_warning,
     power_mismatch_warning,
 )
@@ -30,7 +30,7 @@ def render_report(
     extra_flags: Sequence[str] = (),
     *,
     setup: Setup | None = None,
-    previous: PreviousTest | None = None,
+    previous: FitTestSummary | None = None,
     clip_name: str | None = None,
 ) -> str:
     """Render a self-contained HTML report: inline styles and images, nothing external.
@@ -169,7 +169,7 @@ def _setup_section(setup: Setup) -> str:
 
 
 def _comparison_section(
-    analysis: Analysis, setup: Setup, measured: BikeMeasurements, previous: PreviousTest
+    analysis: Analysis, setup: Setup, measured: BikeMeasurements, previous: FitTestSummary
 ) -> str:
     warnings = [
         warning

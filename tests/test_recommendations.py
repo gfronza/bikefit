@@ -14,18 +14,16 @@ from test_storage import CALIBRATION
 
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import BikeMeasurements
-from bikefit.claude import ClaudeCall, save_api_key
+from bikefit.claude import FALLBACK_BETA, ClaudeCall, Outcome, save_api_key
 from bikefit.errors import StorageError
 from bikefit.fit_test import AnalysisRecord, FitTest, recommend_for
 from bikefit.metrics import Metric, Summary
 from bikefit.presets import Preset, Range
 from bikefit.profile import Discipline, Profile
 from bikefit.recommendations import (
-    FALLBACK_BETA,
     SCHEMA,
     SYSTEM,
     Direction,
-    Outcome,
     Parameter,
     Recommendation,
     Recommendations,
@@ -179,7 +177,7 @@ def test_recommendations_are_ranked_with_one_next_change() -> None:  # AC-29, FR
 
     outcome = recommend(FACTS, MODEL, lambda: NOW, claude.client)
 
-    assert outcome.recommendations == Recommendations(MODEL, GOOD_ITEMS)
+    assert outcome.value == Recommendations(MODEL, GOOD_ITEMS)
     assert outcome.problem is None
     assert outcome.calls == (ClaudeCall(NOW, "recommendations", MODEL, 100, 20),)
     body = claude.body()
@@ -201,7 +199,7 @@ def test_an_empty_answer_means_no_changes() -> None:
         FACTS, MODEL, lambda: NOW, FakeClaude(streamed({"recommendations": []})).client
     )
 
-    assert outcome.recommendations == Recommendations(MODEL, ())
+    assert outcome.value == Recommendations(MODEL, ())
     assert outcome.problem is None
 
 
@@ -217,7 +215,7 @@ def test_enum_values_are_read_whatever_their_case() -> None:
         FACTS, MODEL, lambda: NOW, FakeClaude(streamed({"recommendations": [entry]})).client
     )
 
-    assert outcome.recommendations == Recommendations(MODEL, GOOD_ITEMS[:1])
+    assert outcome.value == Recommendations(MODEL, GOOD_ITEMS[:1])
 
 
 def with_first(**changes: object) -> dict[str, Any]:
@@ -251,7 +249,7 @@ def test_an_answer_that_makes_no_sense_is_refused_but_recorded(
 
     outcome = recommend(FACTS, MODEL, lambda: NOW, FakeClaude(streamed(answer)).client)
 
-    assert outcome.recommendations is None
+    assert outcome.value is None
     assert outcome.problem == f"Claude's answer can't be used ({problem})"
     assert outcome.calls == (ClaudeCall(NOW, "recommendations", MODEL, 100, 20),)
 
@@ -259,7 +257,7 @@ def test_an_answer_that_makes_no_sense_is_refused_but_recorded(
 @pytest.mark.parametrize(
     ("stop", "problem"),
     [
-        ("refusal", "Claude declined to recommend changes"),
+        ("refusal", "Claude declined to answer"),
         ("max_tokens", "Claude's answer was cut off"),
     ],
 )
@@ -268,7 +266,7 @@ def test_a_refused_or_cut_off_answer_says_so_and_is_recorded(stop: str, problem:
 
     outcome = recommend(FACTS, MODEL, lambda: NOW, FakeClaude(streamed(GOOD, stop=stop)).client)
 
-    assert outcome.recommendations is None
+    assert outcome.value is None
     assert outcome.problem == problem
     assert len(outcome.calls) == 1
 
@@ -288,7 +286,7 @@ def test_a_fallback_records_both_models() -> None:  # FR-35
 
     outcome = recommend(FACTS, MODEL, lambda: NOW, claude.client)
 
-    assert outcome.recommendations == Recommendations("claude-opus-5", GOOD_ITEMS)
+    assert outcome.value == Recommendations("claude-opus-5", GOOD_ITEMS)
     assert outcome.calls == (
         ClaudeCall(NOW, "recommendations", MODEL, 90, 3),
         ClaudeCall(NOW, "recommendations", "claude-opus-5", 100, 20),
