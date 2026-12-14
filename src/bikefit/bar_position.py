@@ -28,11 +28,12 @@ class BarPosition:
 
 
 def bar_position(head_tube_angle_deg: float, cockpit: Cockpit) -> BarPosition:
-    """FR-31. The steerer leans back at the head tube angle; spacers raise the stem along it."""
+    """FR-31. The steerer leans back at the head tube angle; spacers raise the stem along it.
+    A line square to the steerer points forward and up by 90° less the head tube angle."""
     if not 0 < head_tube_angle_deg < 90:
         raise BikeError("head tube angle must be between 0 and 90°")
     head_tube = math.radians(head_tube_angle_deg)
-    stem = math.radians(head_tube_angle_deg - 90 + cockpit.stem_angle_deg)
+    stem = math.radians(90 - head_tube_angle_deg + cockpit.stem_angle_deg)
     return BarPosition(
         forward_mm=-cockpit.spacer_stack_mm * math.cos(head_tube)
         + cockpit.stem_length_mm * math.cos(stem),
