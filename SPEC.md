@@ -667,6 +667,8 @@ NFR-5 (scale) is a statement of scope and has no test.
      adjustments are reasoned defaults.
 6. **Saddle height definition.** Is a straight line from BB to the clicked saddle top acceptable,
    or must it be measured along the seat tube axis (which needs one more click)?
+   - Amended 2026-12-14: answered: the straight line from BB centre to the clicked saddle top,
+     as the glossary defines it; no seat-tube click.
 7. **Geometry sources.** May Claude fetch only the URL you provide, or also search geometry
    databases when a field is missing (FR-3.a currently says: leave it empty)?
 8. **Illustration style and source.** Simple line drawings of a generic road bike, drawn as part
