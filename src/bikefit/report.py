@@ -27,17 +27,20 @@ def render_report(
     *,
     setup: Setup | None = None,
     previous: PreviousTest | None = None,
+    clip_name: str | None = None,
 ) -> str:
     """Render a self-contained HTML report: inline styles and images, nothing external.
 
-    With a setup and the bike's previous test, it also compares the two (FR-26).
+    With a setup and the bike's previous test, it also compares the two (FR-26). The clip is
+    shown as `clip_name`, the name the rider imported it under, when it differs from the file's.
     """
+    shown_name = escape(clip_name or clip.path.name)
     tracker = analysis.tracker
     cadence = median_cadence_rpm([measured.stroke for measured in analysis.usable])
     quality = analysis.quality_pct
     dropped_pct = 100 * clip.dropped_frames / clip.expected_frames
     rows = {
-        "Clip": escape(clip.path.name),
+        "Clip": shown_name,
         "Frame rate": f"{clip.fps:g} fps",
         "Frames": f"{clip.frame_count} of {clip.expected_frames} ({dropped_pct:.0f}% dropped)",
         "Duration": f"{clip.duration_s:.2f} s",
@@ -84,7 +87,7 @@ def render_report(
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>BikeFit report: {escape(clip.path.name)}</title>
+<title>BikeFit report: {shown_name}</title>
 <style>
 body {{ font-family: -apple-system, system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; }}
 dl {{ display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }}

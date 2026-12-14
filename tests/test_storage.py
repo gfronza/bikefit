@@ -284,3 +284,38 @@ def test_a_failed_test_save_raises_instead_of_passing_silently(tmp_path: Path) -
 
     with Storage(path) as read_only, pytest.raises(StorageError, match="can't save the test"):
         read_only.add_test(a_test(bike), ANALYSIS)
+
+
+def test_a_new_analysis_version_keeps_the_earlier_ones(tmp_path: Path) -> None:  # AC-36
+    path = tmp_path / "bikefit.db"
+    newer = dataclasses.replace(
+        ANALYSIS,
+        created_at=datetime(2026, 12, 20, 8, 0, tzinfo=UTC),
+        tracker=TrackerInfo("mediapipe", "full", "1.5.0", {"side": "left", "smoothing": "on"}),
+        usable_strokes=50,
+        report_html="<!DOCTYPE html><p>again</p>",
+    )
+    with Storage(path) as storage:
+        bike = storage.add_bike(TERRAVOX)
+        test_id = storage.add_test(a_test(bike), ANALYSIS)
+        other = storage.add_test(a_test(bike), ANALYSIS)
+
+        storage.add_analysis(test_id, newer)
+
+    with Storage(path) as storage:
+        assert storage.analyses(test_id) == [ANALYSIS, newer]
+        assert storage.latest_analysis(test_id) == newer
+        assert storage.analyses(other) == [ANALYSIS]
+
+
+def test_a_failed_analysis_save_raises_instead_of_passing_silently(tmp_path: Path) -> None:
+    path = tmp_path / "bikefit.db"
+    with Storage(path) as writable:
+        test_id = writable.add_test(a_test(writable.add_bike(TERRAVOX)), ANALYSIS)
+    path.chmod(0o444)
+
+    with (
+        Storage(path) as read_only,
+        pytest.raises(StorageError, match=f"can't save the analysis of test {test_id}"),
+    ):
+        read_only.add_analysis(test_id, ANALYSIS)

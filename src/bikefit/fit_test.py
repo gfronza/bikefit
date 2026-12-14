@@ -62,9 +62,13 @@ def analyze_for_test(
     track_with: TrackerFactory,
     now: Callable[[], datetime],
     progress: Progress | None = None,
+    clip_name: str | None = None,
 ) -> AnalysisRecord:
     """Analyze a clip and render its report against the bike's preset and the rider's
-    profile as they are now, compared with the bike's previous test if there is one."""
+    profile as they are now, compared with the bike's previous test if there is one.
+
+    A stored clip has a generated file name; `clip_name` is the one the rider knows it by.
+    """
     preset = load_preset(presets_dir, bike.preset)
     with track_with(bike.side) as tracker:
         analysis = analyze(clip, tracker, progress, calibration.tilt_deg)
@@ -79,7 +83,14 @@ def analyze_for_test(
         cadence_rpm=cadence,
         metrics=summarize(per_stroke) if per_stroke else {},
         report_html=render_report(
-            clip, analysis, calibration, preset, flags, setup=setup, previous=previous
+            clip,
+            analysis,
+            calibration,
+            preset,
+            flags,
+            setup=setup,
+            previous=previous,
+            clip_name=clip_name,
         ),
     )
 

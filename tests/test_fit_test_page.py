@@ -6,10 +6,11 @@ from collections.abc import Iterator
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import override
 
 import pytest
 from cv2.typing import MatLike
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtWidgets import QApplication, QTabWidget
 from test_analysis import FIXTURES, INFO, CirclingAnkleTracker
 from test_clips import stored
@@ -25,7 +26,7 @@ from bikefit.presets import install_presets
 from bikefit.profile import Discipline, Profile
 from bikefit.setup_snapshot import Setup
 from bikefit.storage import Storage
-from bikefit.tracking import Pose, Side, Tracker
+from bikefit.tracking import Joint, Landmark, Pose, Side, Tracker, TrackerInfo
 from bikefit.video import read_clip
 
 pytestmark = pytest.mark.usefixtures("qapp")
@@ -366,6 +367,7 @@ def test_the_page_stays_responsive_and_locked_while_analyzing(
         page.import_button,
         page.calibrate_button,
         page.analyze_button,
+        page.reanalyze_button,
         page.delete_clip_button,
     ):
         assert not button.isEnabled()
@@ -622,6 +624,7 @@ def test_a_tests_clip_can_be_deleted_keeping_the_test_and_its_report(
     assert page.status.text() == "Clip deleted; the test and its report are kept."
     assert page.tests.currentItem().text() == "2026-12-14 09:30 · IMG_0001.MOV (deleted) · 180 W"
     assert not page.delete_clip_button.isEnabled()
+    assert not page.reanalyze_button.isEnabled()  # AC-35
     page.report_button.click()
     (url,) = fakes.opened
     assert Path(url.toLocalFile()).read_text(encoding="utf-8") == (
@@ -682,3 +685,97 @@ def test_settings_shows_clips_saved_on_the_test_tab(
 
     assert clip_usage_bytes(data_dir / "clips") == 1000
     assert window.settings.usage.text() == "1.00 kB"
+
+
+class RetunedTracker(CirclingAnkleTracker):
+    """Finds the knee 4 px further forward, so its angles differ from the first analysis."""
+
+    info = TrackerInfo(name="fake", model="tuned", version="2", settings={"side": "left", "x": "1"})
+
+    @override
+    def track(self, frame: MatLike, timestamp_s: float) -> Pose | None:
+        joints = dict(super().track(frame, timestamp_s) or {})
+        joints[Joint.KNEE] = Landmark(x=64.0, y=40.0, visibility=1.0)
+        return joints
+
+
+def test_a_test_is_re_analyzed_from_its_stored_clip_as_a_new_version(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-38, AC-36
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(180)
+    page.measurements["stem_length_mm"].setText("100")
+    imported_and_calibrated(page)
+    page.analyze_button.click()
+    wait_idle(page)
+    page.measurements["stem_length_mm"].setText("90")
+    page.analyze_button.click()
+    wait_idle(page)
+    first_id, second_id = storage.load_tests(bike_id)
+    # A new calibration on the page is for the next test, not for re-analyzing this one.
+    x, y = CLICKS[Point.SADDLE_TOP]
+    fakes.clicks = {**CLICKS, Point.SADDLE_TOP: (x + 3, y)}
+    page.calibrate_button.click()
+    fakes.clip = None  # re-analysis reads the stored copy, not the imported file
+    fakes.tracker = RetunedTracker()
+    # The profile as it is now: the tests ran at 180 W.
+    storage.save_profile(Profile(1700, 800, 120, 200, Discipline.GRAVEL, "", ""))
+    fakes.now = NOW + timedelta(days=3)
+
+    page.tests.setCurrentRow(0)
+    assert page.reanalyze_button.isEnabled()
+    page.reanalyze_button.click()
+    wait_idle(page)
+
+    assert page.status.text() == "Re-analyzed: 3 usable of 3 strokes. Earlier analyses are kept."
+    first, again = storage.analyses(first_id)
+    assert (first.tracker, again.tracker) == (INFO, RetunedTracker.info)
+    assert again.created_at == NOW + timedelta(days=3)
+    assert again.usable_strokes == 3
+    assert "<dt>Clip</dt><dd>IMG_0001.MOV</dd>" in again.report_html
+    assert "<title>BikeFit report: IMG_0001.MOV</title>" in again.report_html
+    assert "fake (tuned)" in again.report_html
+    assert "<dt>Saddle height</dt><dd>1067 mm</dd>" in again.report_html
+    # Its own setup, not the 90 mm stem still typed on the page.
+    snapshot = again.report_html.split("<h2>Setup</h2>")[1].split("</table>")[0]
+    assert "<td>Stem length</td><td>100 mm</td></tr>" in snapshot
+    assert "Test power 180 W is more than 5 W off your standard 200 W" in again.report_html
+    old_knee = first.metrics[Metric.KNEE_BDC].median
+    new_knee = again.metrics[Metric.KNEE_BDC].median
+    assert f"{old_knee:.1f}" != f"{new_knee:.1f}"
+    # The first test still has no test before it, so nothing to compare with.
+    assert "Since the previous test" not in again.report_html
+    assert page.tests.currentItem().data(Qt.ItemDataRole.UserRole) == first_id
+    assert len(storage.analyses(second_id)) == 1
+
+    page.tests.setCurrentRow(1)
+    page.reanalyze_button.click()
+    wait_idle(page)
+
+    second = storage.latest_analysis(second_id).report_html
+    assert "<td>Stem length</td><td>100 mm</td><td>90 mm</td><td>-10 mm</td>" in second
+    # Compared with the first test's newest analysis, made with the same tracker.
+    assert (
+        f"<td>Knee angle at BDC</td><td>{new_knee:.1f}°</td><td>{new_knee:.1f}°</td><td>+0.0°</td>"
+        in second
+    )
+    page.report_button.click()
+    assert Path(fakes.opened[-1].toLocalFile()).read_text(encoding="utf-8") == second
+
+
+def test_re_analysis_of_a_clip_gone_from_disk_says_why(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(TERRAVOX)
+    test_id = stored(storage, data_dir / "clips", "a.mov")
+    (data_dir / "clips" / "a.mov").unlink()
+    page = page_for(storage, data_dir, fakes)
+    page.tests.setCurrentRow(0)
+
+    page.reanalyze_button.click()
+    wait_idle(page)
+
+    assert page.status.text().startswith("Failed: ")
+    assert "a.mov" in page.status.text()
+    assert len(storage.analyses(test_id)) == 1

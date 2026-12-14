@@ -4,7 +4,7 @@ from dataclasses import asdict, astuple, fields
 from datetime import datetime
 from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
 
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import calibration_from_json, calibration_to_json
@@ -200,26 +200,37 @@ class Storage:
                     ),
                 )
                 assert cursor.lastrowid is not None
-                self._db.execute(
-                    "INSERT INTO analysis (test_id, created_at, tracker, detected_strokes,"
-                    " usable_strokes, cadence_rpm, metrics, report_html)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        cursor.lastrowid,
-                        analysis.created_at.isoformat(),
-                        json.dumps(asdict(analysis.tracker)),
-                        analysis.detected_strokes,
-                        analysis.usable_strokes,
-                        analysis.cadence_rpm,
-                        json.dumps(
-                            {m.name.lower(): [s.median, s.iqr] for m, s in analysis.metrics.items()}
-                        ),
-                        analysis.report_html,
-                    ),
-                )
+                self._insert_analysis(cursor.lastrowid, analysis)
         except sqlite3.Error as err:
             raise StorageError(f"can't save the test: {err}") from err
         return cursor.lastrowid
+
+    def add_analysis(self, test_id: int, analysis: AnalysisRecord) -> None:
+        """Store a new analysis version of a test, keeping the earlier ones (FR-38)."""
+        try:
+            with self._db:
+                self._insert_analysis(test_id, analysis)
+        except sqlite3.Error as err:
+            raise StorageError(f"can't save the analysis of test {test_id}: {err}") from err
+
+    def _insert_analysis(self, test_id: int, analysis: AnalysisRecord) -> None:
+        self._db.execute(
+            "INSERT INTO analysis (test_id, created_at, tracker, detected_strokes,"
+            " usable_strokes, cadence_rpm, metrics, report_html)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                test_id,
+                analysis.created_at.isoformat(),
+                json.dumps(asdict(analysis.tracker)),
+                analysis.detected_strokes,
+                analysis.usable_strokes,
+                analysis.cadence_rpm,
+                json.dumps(
+                    {m.name.lower(): [s.median, s.iqr] for m, s in analysis.metrics.items()}
+                ),
+                analysis.report_html,
+            ),
+        )
 
     def load_tests(self, bike_id: int) -> dict[int, FitTest]:
         """A bike's tests by id, oldest first."""
@@ -274,27 +285,19 @@ class Storage:
         return None if row is None else Setup(*row)
 
     def latest_analysis(self, test_id: int) -> AnalysisRecord:
-        with self._db:
-            row = self._db.execute(
-                "SELECT created_at, tracker, detected_strokes, usable_strokes, cadence_rpm,"
-                " metrics, report_html FROM analysis WHERE test_id = ? ORDER BY id DESC LIMIT 1",
-                (test_id,),
-            ).fetchone()
-        if row is None:
+        if not (versions := self.analyses(test_id)):
             raise StorageError(f"test {test_id} has no analysis")
-        created_at, tracker, detected, usable, cadence, metrics, report_html = row
-        return AnalysisRecord(
-            created_at=datetime.fromisoformat(created_at),
-            tracker=TrackerInfo(**json.loads(tracker)),
-            detected_strokes=detected,
-            usable_strokes=usable,
-            cadence_rpm=cadence,
-            metrics={
-                Metric[name.upper()]: Summary(median, iqr)
-                for name, (median, iqr) in json.loads(metrics).items()
-            },
-            report_html=report_html,
-        )
+        return versions[-1]
+
+    def analyses(self, test_id: int) -> list[AnalysisRecord]:
+        """Every analysis version of a test, oldest first."""
+        with self._db:
+            rows = self._db.execute(
+                "SELECT created_at, tracker, detected_strokes, usable_strokes, cadence_rpm,"
+                " metrics, report_html FROM analysis WHERE test_id = ? ORDER BY id",
+                (test_id,),
+            ).fetchall()
+        return [_analysis(row) for row in rows]
 
     def _migrate(self) -> None:
         (version,) = self._db.execute("PRAGMA user_version").fetchone()
@@ -308,3 +311,19 @@ class Storage:
                 for statement in statements:
                     self._db.execute(statement)
                 self._db.execute(f"PRAGMA user_version = {number}")
+
+
+def _analysis(row: tuple[Any, ...]) -> AnalysisRecord:
+    created_at, tracker, detected, usable, cadence, metrics, report_html = row
+    return AnalysisRecord(
+        created_at=datetime.fromisoformat(created_at),
+        tracker=TrackerInfo(**json.loads(tracker)),
+        detected_strokes=detected,
+        usable_strokes=usable,
+        cadence_rpm=cadence,
+        metrics={
+            Metric[name.upper()]: Summary(median, iqr)
+            for name, (median, iqr) in json.loads(metrics).items()
+        },
+        report_html=report_html,
+    )

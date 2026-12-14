@@ -154,6 +154,7 @@ class FitTestPage(QWidget):
         self.tests = QListWidget()
         self.report_button = QPushButton("View report")
         self.trends_button = QPushButton("View trends")
+        self.reanalyze_button = QPushButton("Re-analyze")
         self.delete_clip_button = QPushButton("Delete clip")
 
         form = QFormLayout()
@@ -175,6 +176,7 @@ class FitTestPage(QWidget):
         history.addWidget(self.tests)
         history.addWidget(self.report_button)
         history.addWidget(self.trends_button)
+        history.addWidget(self.reanalyze_button)
         history.addWidget(self.delete_clip_button)
         layout = QHBoxLayout(self)
         layout.addLayout(form, stretch=1)
@@ -186,6 +188,7 @@ class FitTestPage(QWidget):
         self.analyze_button.clicked.connect(self.analyze_and_save)
         self.report_button.clicked.connect(self.view_report)
         self.trends_button.clicked.connect(self.view_trends)
+        self.reanalyze_button.clicked.connect(self.reanalyze)
         self.delete_clip_button.clicked.connect(self.delete_clip)
         self.tests.currentItemChanged.connect(self._update_buttons)
         self.wheelbase_mm.textChanged.connect(self._wheelbase_changed)
@@ -254,7 +257,7 @@ class FitTestPage(QWidget):
             return
         bike = self._storage.load_bikes()[bike_id]
         profile = self._storage.load_profile()
-        previous = self._previous_test(bike_id)
+        previous = self._previous_test(bike_id, before=None)
         created_at = self._clock()
 
         def work(progress: Progress) -> tuple[AnalysisRecord, str]:
@@ -289,10 +292,55 @@ class FitTestPage(QWidget):
         self.status.setText("Analyzing…")
         self._run(work, save)
 
-    def _previous_test(self, bike_id: int) -> PreviousTest | None:
-        if not (tests := self._storage.load_tests(bike_id)):
+    def reanalyze(self) -> None:
+        """FR-38: a new analysis version from the stored clip, earlier ones kept."""
+        item = self.tests.currentItem()
+        bike_id = self.bike.currentData()
+        assert item is not None and bike_id is not None, "the button needs a test"
+        test_id = item.data(Qt.ItemDataRole.UserRole)
+        test = self._storage.load_tests(bike_id)[test_id]
+        assert test.clip_file is not None, "the button needs a stored clip"
+        path = self._data_dir / "clips" / test.clip_file
+        bike = self._storage.load_bikes()[bike_id]
+        profile = self._storage.load_profile()
+        previous = self._previous_test(bike_id, before=test_id)
+
+        def work(progress: Progress) -> AnalysisRecord:
+            return analyze_for_test(
+                read_clip(path),
+                bike,
+                test.setup,
+                test.calibration,
+                profile,
+                previous,
+                self._data_dir / "presets",
+                self._track_with,
+                self._clock,
+                progress,
+                clip_name=test.clip_name,
+            )
+
+        def save(result: object) -> None:
+            record = cast(AnalysisRecord, result)
+            try:
+                self._storage.add_analysis(test_id, record)
+            except StorageError as err:
+                self.status.setText(f"Not saved: {err}.")
+                return
+            self.status.setText(
+                f"Re-analyzed: {record.usable_strokes} usable of {record.detected_strokes}"
+                " strokes. Earlier analyses are kept."
+            )
+
+        self.status.setText("Re-analyzing…")
+        self._run(work, save)
+
+    def _previous_test(self, bike_id: int, before: int | None) -> PreviousTest | None:
+        """The bike's test made before test `before`, or its latest test for a new one."""
+        tests = self._storage.load_tests(bike_id)
+        if not (earlier := [i for i in tests if before is None or i < before]):
             return None
-        test_id = max(tests)
+        test_id = max(earlier)
         metrics = self._storage.latest_analysis(test_id).metrics
         previous = tests[test_id]
         return PreviousTest(
@@ -475,6 +523,6 @@ class FitTestPage(QWidget):
         self.report_button.setEnabled(self.tests.currentItem() is not None)
         self.trends_button.setEnabled(self.tests.count() > 0)
         item = self.tests.currentItem()
-        self.delete_clip_button.setEnabled(
-            idle and item is not None and bool(item.data(_HAS_CLIP_ROLE))
-        )
+        has_clip = item is not None and bool(item.data(_HAS_CLIP_ROLE))
+        self.reanalyze_button.setEnabled(idle and has_clip)  # AC-35: not without the clip
+        self.delete_clip_button.setEnabled(idle and has_clip)
