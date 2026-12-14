@@ -7,6 +7,11 @@ from datetime import datetime
 
 import anthropic
 import keyring
+from anthropic.types.beta import (
+    BetaFallbackMessageIterationUsage,
+    BetaMessage,
+    BetaMessageIterationUsage,
+)
 from keyring.errors import KeyringError
 
 from bikefit.errors import ClaudeError
@@ -62,13 +67,10 @@ def check_connection(
     model: str, now: Callable[[], datetime], make_client: ClientFactory = client_for
 ) -> ClaudeCall:
     """Send the smallest useful request, to prove the key and the model ID work."""
-    if (found := api_key()) is None:
-        raise ClaudeError(f"no API key: save one in Settings or set {ENV_KEY}")
-    key, _ = found
     try:
         # A quick check: one 30 s attempt, not the SDK's 10 minutes with retries.
         response = (
-            make_client(key)
+            make_client(require_key())
             .with_options(timeout=CHECK_TIMEOUT_S, max_retries=0)
             .messages.create(
                 model=model,
@@ -77,22 +79,60 @@ def check_connection(
                 messages=[{"role": "user", "content": "Reply with the single word OK."}],
             )
         )
-    except anthropic.AuthenticationError as err:
-        raise ClaudeError("the API key was refused") from err
-    except anthropic.PermissionDeniedError as err:
-        raise ClaudeError(f"the API key may not use {model}") from err
-    except anthropic.NotFoundError as err:
-        raise ClaudeError(f"there is no model {model}") from err
-    except anthropic.RateLimitError as err:
-        raise ClaudeError("rate limited by the Claude API; try again in a minute") from err
-    except anthropic.APIStatusError as err:
-        raise ClaudeError(f"the Claude API answered {err.status_code}: {err.message}") from err
-    except anthropic.APIConnectionError as err:
-        raise ClaudeError("can't reach the Claude API; check the network connection") from err
+    except anthropic.APIError as err:
+        raise explain(err, model) from err
     return ClaudeCall(
         created_at=now(),
         purpose="connection test",
         model=response.model,
         input_tokens=response.usage.input_tokens,
         output_tokens=response.usage.output_tokens,
+    )
+
+
+class UnusableAnswer(ClaudeError):
+    """Claude answered, so tokens were spent, but the answer can't be used."""
+
+    def __init__(self, message: str, calls: tuple[ClaudeCall, ...]) -> None:
+        super().__init__(message)
+        self.calls = calls
+
+
+def require_key() -> str:
+    if (found := api_key()) is None:
+        raise ClaudeError(f"no API key: save one in Settings or set {ENV_KEY}")
+    return found[0]
+
+
+def explain(err: anthropic.APIError, model: str) -> ClaudeError:
+    """Say what went wrong in words the rider can act on."""
+    match err:
+        case anthropic.AuthenticationError():
+            return ClaudeError("the API key was refused")
+        case anthropic.PermissionDeniedError():
+            return ClaudeError(f"the API key may not use {model}")
+        case anthropic.NotFoundError():
+            return ClaudeError(f"there is no model {model}")
+        case anthropic.RateLimitError():
+            return ClaudeError("rate limited by the Claude API; try again in a minute")
+        case anthropic.APIStatusError():
+            return ClaudeError(f"the Claude API answered {err.status_code}: {err.message}")
+        case anthropic.APIConnectionError():
+            return ClaudeError("can't reach the Claude API; check the network connection")
+    return ClaudeError(f"the Claude API failed: {err.message}")
+
+
+def calls_in(
+    message: BetaMessage, purpose: str, now: Callable[[], datetime]
+) -> tuple[ClaudeCall, ...]:
+    """FR-35: one record per model that ran. After a refusal fallback, the declining model's
+    attempt is billed too, and the top-level usage counts only the model that answered."""
+    at = now()
+    if not (iterations := message.usage.iterations):
+        usage = message.usage
+        return (ClaudeCall(at, purpose, message.model, usage.input_tokens, usage.output_tokens),)
+    return tuple(
+        ClaudeCall(at, purpose, hop.model or message.model, hop.input_tokens, hop.output_tokens)
+        for hop in iterations
+        if isinstance(hop, BetaMessageIterationUsage | BetaFallbackMessageIterationUsage)
     )

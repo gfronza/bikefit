@@ -13,9 +13,13 @@ from bikefit.comparison import (
 )
 from bikefit.metrics import Metric, Summary, summarize
 from bikefit.presets import Preset
+from bikefit.recommendations import Recommendations
 from bikefit.setup_snapshot import Setup
 from bikefit.strokes import median_cadence_rpm
 from bikefit.video import Clip
+
+# Where Claude's recommendations go: they can arrive after the report, without the clip.
+RECOMMENDATIONS_SLOT = "<!-- recommendations -->"
 
 
 def render_report(
@@ -97,6 +101,7 @@ table {{ border-collapse: collapse; }}
 th, td {{ padding: 0.2rem 0.8rem; text-align: right; white-space: pre-line; }}
 th:first-child, td:first-child {{ text-align: left; }}
 img {{ width: 100%; }}
+.next {{ padding: 0.5rem 0.8rem; background: #e7f1ff; border-left: 4px solid #0b63ce; }}
 .flag {{ padding: 0.5rem 0.8rem; background: #fff3cd; border-left: 4px solid #d39e00; }}
 </style>
 </head>
@@ -110,6 +115,7 @@ img {{ width: 100%; }}
 {metrics}
 {snapshot}
 {comparison}
+{RECOMMENDATIONS_SLOT}
 <h2>Key positions</h2>
 {key_figures}
 <h2>Sample frames</h2>
@@ -117,6 +123,40 @@ img {{ width: 100%; }}
 </body>
 </html>
 """
+
+
+def complete_report(report_html: str, recommendations: Recommendations | None) -> str:
+    """Fill a stored report's recommendations section (FR-29, FR-30), or mark it unavailable
+    so the rider knows to regenerate it (FR-34)."""
+    return report_html.replace(RECOMMENDATIONS_SLOT, _recommendations_section(recommendations))
+
+
+def _recommendations_section(recommendations: Recommendations | None) -> str:
+    if recommendations is None:
+        return (
+            "<h2>Recommendations</h2>\n"
+            '<p class="flag">Unavailable: Claude gave no recommendations for this analysis. '
+            "Use Regenerate recommendations on the Test tab.</p>"
+        )
+    credit = (
+        f"<p>Suggested by Claude ({escape(recommendations.model)}) from the measurements "
+        "above. Make the next change, then test again.</p>"
+    )
+    if not recommendations.items:
+        return f"<h2>Recommendations</h2>\n<p>No changes recommended.</p>\n{credit}"
+    (next_change,) = (item for item in recommendations.items if item.next_change)
+    items = "\n".join(
+        f"<li><strong>{escape(item.action)}</strong>"
+        + (" (next change)" if item.next_change else "")
+        + f"<br>{escape(item.reason)}"
+        + f"<br>Addresses: {escape(', '.join(metric.value for metric in item.metrics))}</li>"
+        for item in recommendations.items
+    )
+    return (
+        "<h2>Recommendations</h2>\n"
+        f'<p class="next">Next change: {escape(next_change.action)}.</p>\n'
+        f"<ol>\n{items}\n</ol>\n{credit}"
+    )
 
 
 def _setup_section(setup: Setup) -> str:

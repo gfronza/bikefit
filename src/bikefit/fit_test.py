@@ -9,11 +9,13 @@ from pathlib import Path
 from bikefit.analysis import analyze
 from bikefit.bike import Bike
 from bikefit.calibration import Calibration
+from bikefit.claude import ClientFactory, client_for
 from bikefit.comparison import PreviousTest
 from bikefit.errors import StorageError
 from bikefit.metrics import Metric, Summary, summarize
 from bikefit.presets import load_preset
 from bikefit.profile import Profile
+from bikefit.recommendations import Outcome, Recommendations, fit_facts, recommend
 from bikefit.report import render_report
 from bikefit.setup_snapshot import Setup
 from bikefit.strokes import median_cadence_rpm
@@ -37,6 +39,9 @@ class AnalysisRecord:
     metrics: Mapping[Metric, Summary]
     """Empty without usable strokes."""
     report_html: str
+    """Without Claude's recommendations, which `complete_report` adds when it's shown."""
+    recommendations: Recommendations | None = None
+    """None until Claude has answered for this analysis (FR-34)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +98,33 @@ def analyze_for_test(
             clip_name=clip_name,
         ),
     )
+
+
+def recommend_for(
+    record: AnalysisRecord,
+    bike: Bike,
+    setup: Setup,
+    calibration: Calibration,
+    profile: Profile | None,
+    presets_dir: Path,
+    model: str,
+    now: Callable[[], datetime],
+    make_client: ClientFactory = client_for,
+) -> Outcome:
+    """FR-29: Claude's recommendations for an analysis, or why there are none."""
+    if not record.metrics:
+        return Outcome(None, "no usable strokes to base them on", ())
+    facts = fit_facts(
+        record.metrics,
+        load_preset(presets_dir, bike.preset),
+        setup,
+        calibration.measurements,
+        bike.geometry,
+        profile,
+        record.cadence_rpm,
+        record.usable_strokes,
+    )
+    return recommend(facts, model, now, make_client)
 
 
 def profile_flags(cadence_rpm: float | None, test_power_w: int, profile: Profile) -> list[str]:

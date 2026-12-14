@@ -1,3 +1,4 @@
+import json
 import re
 import shutil
 import threading
@@ -8,22 +9,28 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import override
 
+import httpx2
 import pytest
 from cv2.typing import MatLike
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtWidgets import QApplication, QTabWidget
 from test_analysis import FIXTURES, INFO, CirclingAnkleTracker
+from test_claude import unreachable
 from test_clips import stored
+from test_recommendations import GOOD, GOOD_ITEMS, MODEL, FakeClaude, streamed
 
 from bikefit.app import MainWindow
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import Pixel, Point
+from bikefit.claude import ClaudeCall, save_api_key
 from bikefit.clips import clip_usage_bytes, delete_clip
 from bikefit.errors import StorageError
 from bikefit.fit_test_page import FitTestPage
 from bikefit.metrics import Metric
 from bikefit.presets import install_presets
 from bikefit.profile import Discipline, Profile
+from bikefit.recommendations import Recommendations
+from bikefit.report import complete_report
 from bikefit.setup_snapshot import Setup
 from bikefit.storage import Storage
 from bikefit.tracking import Joint, Landmark, Pose, Side, Tracker, TrackerInfo
@@ -49,6 +56,7 @@ class Fakes:
         self.now = NOW
         self.answer = True
         self.asked: list[str] = []
+        self.claude = FakeClaude()
 
     def choose(self, parent: object) -> Path | None:
         return self.clip
@@ -95,6 +103,7 @@ def page_for(storage: Storage, data_dir: Path, fakes: Fakes) -> FitTestPage:
         clock=lambda: fakes.now,
         open_url=fakes.opened.append,
         confirm=fakes.confirm,
+        make_client=lambda key: fakes.claude.client(key),
     )
 
 
@@ -165,7 +174,7 @@ def test_a_test_is_analyzed_saved_and_its_report_viewable(
     (url,) = fakes.opened
     report = Path(url.toLocalFile())
     assert report == data_dir / "reports" / f"test-{test_id}.html"
-    assert report.read_text(encoding="utf-8") == analysis.report_html
+    assert report.read_text(encoding="utf-8") == complete_report(analysis.report_html, None)
     assert "<dt>Targets</dt><dd>gravel: " in analysis.report_html
 
 
@@ -628,7 +637,7 @@ def test_a_tests_clip_can_be_deleted_keeping_the_test_and_its_report(
     page.report_button.click()
     (url,) = fakes.opened
     assert Path(url.toLocalFile()).read_text(encoding="utf-8") == (
-        storage.latest_analysis(test_id).report_html
+        complete_report(storage.latest_analysis(test_id).report_html, None)
     )
 
 
@@ -761,7 +770,9 @@ def test_a_test_is_re_analyzed_from_its_stored_clip_as_a_new_version(
         in second
     )
     page.report_button.click()
-    assert Path(fakes.opened[-1].toLocalFile()).read_text(encoding="utf-8") == second
+    assert Path(fakes.opened[-1].toLocalFile()).read_text(encoding="utf-8") == complete_report(
+        second, None
+    )
 
 
 def test_re_analysis_of_a_clip_gone_from_disk_says_why(
@@ -779,3 +790,143 @@ def test_re_analysis_of_a_clip_gone_from_disk_says_why(
     assert page.status.text().startswith("Failed: ")
     assert "a.mov" in page.status.text()
     assert len(storage.analyses(test_id)) == 1
+
+
+def shown_report(page: FitTestPage, fakes: Fakes) -> str:
+    page.report_button.click()
+    return Path(fakes.opened[-1].toLocalFile()).read_text(encoding="utf-8")
+
+
+def test_a_saved_tests_report_has_claudes_recommendations(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # AC-29, FR-35, AC-38
+    save_api_key("sk-ant-test")
+    storage.set_model_id("claude-sonnet-5-5")
+    fakes.claude = FakeClaude(streamed(GOOD, model="claude-sonnet-5-5"))
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(180)
+    imported_and_calibrated(page)
+
+    page.analyze_button.click()
+    wait_idle(page)
+
+    assert page.claude_status.text() == "Recommendations are in the report."
+    (test_id,) = storage.load_tests(bike_id)
+    analysis = storage.latest_analysis(test_id)
+    assert analysis.recommendations == Recommendations("claude-sonnet-5-5", GOOD_ITEMS)
+    assert storage.claude_calls() == [
+        ClaudeCall(NOW, "recommendations", "claude-sonnet-5-5", 100, 20)
+    ]
+    body = fakes.claude.body()
+    assert body["model"] == "claude-sonnet-5-5"
+    facts = json.loads(body["messages"][0]["content"])
+    knee = analysis.metrics[Metric.KNEE_BDC].median
+    (knee_row,) = (row for row in facts["metrics"] if row["metric"] == "knee_bdc")
+    assert knee_row["median_deg"] == round(knee, 1)
+    assert facts["setup"]["test_power_w"] == 180
+    assert facts["frame_geometry"] == {"wheelbase_mm": 1067}
+    assert '<p class="next">Next change: Raise the saddle by 5 mm.</p>' in shown_report(page, fakes)
+
+
+def test_an_offline_test_is_saved_and_its_recommendations_regenerated_later(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # AC-33, FR-34
+    save_api_key("sk-ant-test")
+    fakes.claude = FakeClaude(unreachable, streamed(GOOD, stop="refusal"), streamed(GOOD))
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(180)
+    imported_and_calibrated(page)
+    assert not page.regenerate_button.isEnabled()
+
+    page.analyze_button.click()
+    wait_idle(page)
+
+    assert page.status.text() == "Saved: 3 usable of 3 strokes."
+    assert page.claude_status.text() == (
+        "No recommendations: can't reach the Claude API; check the network connection."
+        " Regenerate them once that's fixed."
+    )
+    (test_id,) = storage.load_tests(bike_id)
+    assert storage.latest_analysis(test_id).recommendations is None
+    assert storage.claude_calls() == []
+    assert "Unavailable: Claude gave no recommendations" in shown_report(page, fakes)
+
+    page.regenerate_button.click()
+    assert page.claude_status.text() == "Asking Claude for recommendations…"
+    assert not page.regenerate_button.isEnabled()
+    wait_idle(page)
+    assert page.claude_status.text() == (
+        "No recommendations: Claude declined to recommend changes."
+        " Regenerate them once that's fixed."
+    )
+    assert storage.latest_analysis(test_id).recommendations is None
+    assert len(storage.claude_calls()) == 1  # a refusal is still paid for
+
+    page.regenerate_button.click()
+    wait_idle(page)
+
+    assert page.claude_status.text() == "Recommendations are in the report."
+    assert len(storage.analyses(test_id)) == 1
+    assert storage.latest_analysis(test_id).recommendations == Recommendations(MODEL, GOOD_ITEMS)
+    assert len(storage.claude_calls()) == 2
+    report = shown_report(page, fakes)
+    assert '<p class="next">Next change: Raise the saddle by 5 mm.</p>' in report
+    assert "Unavailable" not in report
+
+
+def test_a_re_analysis_gets_its_own_recommendations(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-38
+    save_api_key("sk-ant-test")
+    later = {"recommendations": [GOOD["recommendations"][1] | {"next_change": True}]}
+    fakes.claude = FakeClaude(streamed(GOOD), streamed(later))
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(180)
+    imported_and_calibrated(page)
+    page.analyze_button.click()
+    wait_idle(page)
+
+    page.reanalyze_button.click()
+    wait_idle(page)
+
+    (test_id,) = storage.load_tests(bike_id)
+    first, second = storage.analyses(test_id)
+    assert first.recommendations == Recommendations(MODEL, GOOD_ITEMS)
+    assert second.recommendations is not None
+    assert second.recommendations.items[0].action == "Fit a stem 10 mm shorter"
+    assert len(storage.claude_calls()) == 2
+
+
+def test_the_test_is_saved_before_claude_answers(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    save_api_key("sk-ant-test")
+    answer = threading.Event()
+
+    def slow(request: httpx2.Request) -> httpx2.Response:
+        assert answer.wait(10), "the test never let Claude answer"
+        return streamed(GOOD)(request)
+
+    fakes.claude = FakeClaude(slow)
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(180)
+    imported_and_calibrated(page)
+
+    page.analyze_button.click()
+    deadline = time.monotonic() + 20
+    while not fakes.claude.requests:
+        assert time.monotonic() < deadline, "Claude was never asked"
+        time.sleep(0.005)
+        QApplication.processEvents()
+
+    (test_id,) = storage.load_tests(bike_id)
+    assert page.status.text() == "Saved: 3 usable of 3 strokes."
+    assert page.claude_status.text() == "Asking Claude for recommendations…"
+    assert not page.analyze_button.isEnabled()
+    answer.set()
+    wait_idle(page)
+    assert storage.latest_analysis(test_id).recommendations == Recommendations(MODEL, GOOD_ITEMS)

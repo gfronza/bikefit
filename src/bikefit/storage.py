@@ -13,6 +13,7 @@ from bikefit.errors import StorageError
 from bikefit.fit_test import AnalysisRecord, FitTest
 from bikefit.metrics import Metric, Summary
 from bikefit.profile import Discipline, Profile
+from bikefit.recommendations import Recommendations, from_json, to_json
 from bikefit.setup_snapshot import Setup
 from bikefit.tracking import Side, TrackerInfo
 
@@ -99,6 +100,12 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         output_tokens INTEGER NOT NULL
     )
     """,
+    ),
+    (
+        "ALTER TABLE analysis ADD COLUMN recommendations TEXT",
+        # Reports saved before recommendations get their slot, so regenerating fills them.
+        "UPDATE analysis SET report_html = replace(report_html, '<h2>Key positions</h2>',"
+        " '<!-- recommendations -->' || char(10) || '<h2>Key positions</h2>')",
     ),
 )
 GEOMETRY_COLUMNS = ", ".join(field.name for field in fields(Geometry))
@@ -230,8 +237,8 @@ class Storage:
     def _insert_analysis(self, test_id: int, analysis: AnalysisRecord) -> None:
         self._db.execute(
             "INSERT INTO analysis (test_id, created_at, tracker, detected_strokes,"
-            " usable_strokes, cadence_rpm, metrics, report_html)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " usable_strokes, cadence_rpm, metrics, report_html, recommendations)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 test_id,
                 analysis.created_at.isoformat(),
@@ -243,8 +250,23 @@ class Storage:
                     {m.name.lower(): [s.median, s.iqr] for m, s in analysis.metrics.items()}
                 ),
                 analysis.report_html,
+                None if analysis.recommendations is None else to_json(analysis.recommendations),
             ),
         )
+
+    def set_recommendations(self, test_id: int, recommendations: Recommendations) -> None:
+        """FR-34: fill in the recommendations of a test's latest analysis, made later."""
+        try:
+            with self._db:
+                updated = self._db.execute(
+                    "UPDATE analysis SET recommendations = ? WHERE id ="
+                    " (SELECT max(id) FROM analysis WHERE test_id = ?)",
+                    (to_json(recommendations), test_id),
+                ).rowcount
+        except sqlite3.Error as err:
+            raise StorageError(f"can't save the recommendations: {err}") from err
+        if updated != 1:
+            raise StorageError(f"test {test_id} has no analysis")
 
     def load_tests(self, bike_id: int) -> dict[int, FitTest]:
         """A bike's tests by id, oldest first."""
@@ -308,7 +330,8 @@ class Storage:
         with self._db:
             rows = self._db.execute(
                 "SELECT created_at, tracker, detected_strokes, usable_strokes, cadence_rpm,"
-                " metrics, report_html FROM analysis WHERE test_id = ? ORDER BY id",
+                " metrics, report_html, recommendations FROM analysis WHERE test_id = ?"
+                " ORDER BY id",
                 (test_id,),
             ).fetchall()
         return [_analysis(row) for row in rows]
@@ -377,7 +400,7 @@ class Storage:
 
 
 def _analysis(row: tuple[Any, ...]) -> AnalysisRecord:
-    created_at, tracker, detected, usable, cadence, metrics, report_html = row
+    created_at, tracker, detected, usable, cadence, metrics, report_html, recommendations = row
     return AnalysisRecord(
         created_at=datetime.fromisoformat(created_at),
         tracker=TrackerInfo(**json.loads(tracker)),
@@ -389,4 +412,5 @@ def _analysis(row: tuple[Any, ...]) -> AnalysisRecord:
             for name, (median, iqr) in json.loads(metrics).items()
         },
         report_html=report_html,
+        recommendations=None if recommendations is None else from_json(recommendations),
     )
