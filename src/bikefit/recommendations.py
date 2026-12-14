@@ -4,12 +4,14 @@ Claude reads the measured numbers; it never measures anything itself.
 """
 
 import json
+import math
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
+from bikefit.bar_position import Cockpit
 from bikefit.bike import Geometry
 from bikefit.calibration import BikeMeasurements
 from bikefit.claude import (
@@ -75,7 +77,14 @@ before setback, and setback before the bar position. Weigh the rider's flexibili
 notes. If no change is warranted, return an empty list.
 
 Directions: increase saddle_setback moves the saddle back; increase stem_angle and \
-spacer_stack raise the bar."""
+spacer_stack raise the bar.
+
+When a recommendation moves the bar (stem_length, stem_angle or spacer_stack), also give \
+bar_target: the bar move you're after from where it is now, forward_mm (negative brings the \
+bar closer to the rider) and up_mm (negative lowers it), with two or three stem and spacer \
+combinations that reach it; stem_angle_deg is against the line square to the steerer, \
+negative pointing down. BikeFit computes where each combination puts the bar. Otherwise set \
+bar_target to null."""
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -106,9 +115,43 @@ SCHEMA: dict[str, Any] = {
                 ],
                 "additionalProperties": False,
             },
-        }
+        },
+        "bar_target": {
+            "anyOf": [
+                {"type": "null"},
+                {
+                    "type": "object",
+                    "properties": {
+                        "forward_mm": {"type": "number"},
+                        "up_mm": {"type": "number"},
+                        "options": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "stem_length_mm": {"type": "number"},
+                                    "stem_angle_deg": {"type": "number"},
+                                    "spacer_stack_mm": {"type": "number"},
+                                    "note": {"type": "string"},
+                                },
+                                "required": [
+                                    "stem_length_mm",
+                                    "stem_angle_deg",
+                                    "spacer_stack_mm",
+                                    "note",
+                                ],
+                                "additionalProperties": False,
+                            },
+                            "minItems": 1,
+                        },
+                    },
+                    "required": ["forward_mm", "up_mm", "options"],
+                    "additionalProperties": False,
+                },
+            ]
+        },
     },
-    "required": ["recommendations"],
+    "required": ["recommendations", "bar_target"],
     "additionalProperties": False,
 }
 
@@ -132,11 +175,32 @@ class Recommendation:
 
 
 @dataclass(frozen=True, slots=True)
+class ComponentOption:
+    cockpit: Cockpit
+    note: str
+
+
+@dataclass(frozen=True, slots=True)
+class BarTarget:
+    """FR-31.a: where Claude wants the bar, and stem and spacer combinations to put it there."""
+
+    forward_mm: float
+    """The move from the current bar; negative brings it closer to the rider."""
+    up_mm: float
+    options: tuple[ComponentOption, ...]
+    head_tube_angle_deg: float | None = None
+    """The bike's, when the target was set; the solver needs it."""
+    current: Cockpit | None = None
+    """The test's stem and spacers; None when any of them wasn't recorded."""
+
+
+@dataclass(frozen=True, slots=True)
 class Recommendations:
     model: str
     """The model that wrote them."""
     items: tuple[Recommendation, ...]
     """Most important first. Exactly one is the next change, unless there are none."""
+    bar: BarTarget | None = None
 
 
 def fit_facts(
@@ -210,12 +274,49 @@ def recommend(
             make_client=make_client,
         )
         try:
-            items = parse_items(answer.data["recommendations"])
+            recommendations = _parse(answer.model, answer.data)
         except (ValueError, KeyError, TypeError) as err:
             raise UnusableAnswer(f"Claude's answer can't be used ({err})", answer.calls) from err
-        return Recommendations(answer.model, items), answer.calls
+        return recommendations, answer.calls
 
     return settle(ask)
+
+
+def _parse(model: str, data: Any) -> Recommendations:
+    return Recommendations(model, parse_items(data["recommendations"]), _bar(data["bar_target"]))
+
+
+def _bar(data: Any) -> BarTarget | None:
+    if data is None:
+        return None
+    if not (options := tuple(_option(entry) for entry in data["options"])):
+        raise ValueError("a bar target needs a stem and spacer combination")
+    return BarTarget(_number(data["forward_mm"]), _number(data["up_mm"]), options)
+
+
+def _option(entry: Any) -> ComponentOption:
+    cockpit = _cockpit(entry)
+    if not cockpit.stem_length_mm > 0:
+        raise ValueError(f"stem length {cockpit.stem_length_mm:g} mm must be above 0")
+    if not -90 < cockpit.stem_angle_deg < 90:
+        raise ValueError(f"stem angle {cockpit.stem_angle_deg:g}° must be between -90 and 90")
+    if cockpit.spacer_stack_mm < 0:
+        raise ValueError(f"spacer stack {cockpit.spacer_stack_mm:g} mm can't be negative")
+    return ComponentOption(cockpit, str(entry["note"]).strip())
+
+
+def _cockpit(entry: Any) -> Cockpit:
+    return Cockpit(
+        _number(entry["stem_length_mm"]),
+        _number(entry["stem_angle_deg"]),
+        _number(entry["spacer_stack_mm"]),
+    )
+
+
+def _number(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise TypeError(f"{value!r} must be a number")
+    return float(value)
 
 
 def parse_items(data: object) -> tuple[Recommendation, ...]:
@@ -264,10 +365,30 @@ def to_json(recommendations: Recommendations) -> str:
                 }
                 for item in recommendations.items
             ],
+            "bar_target": None if (bar := recommendations.bar) is None else _bar_json(bar),
         }
     )
 
 
+def _bar_json(bar: BarTarget) -> dict[str, Any]:
+    return {
+        "forward_mm": bar.forward_mm,
+        "up_mm": bar.up_mm,
+        "options": [asdict(option.cockpit) | {"note": option.note} for option in bar.options],
+        "head_tube_angle_deg": bar.head_tube_angle_deg,
+        "current": None if bar.current is None else asdict(bar.current),
+    }
+
+
 def from_json(text: str) -> Recommendations:
     data = json.loads(text)
-    return Recommendations(str(data["model"]), parse_items(data["recommendations"]))
+    recommendations = _parse(str(data["model"]), data | {"bar_target": None})
+    if (stored := data.get("bar_target")) is None:  # absent in rows saved before FR-31.a
+        return recommendations
+    bar = _bar(stored)
+    assert bar is not None
+    current = None if stored["current"] is None else _cockpit(stored["current"])
+    return replace(
+        recommendations,
+        bar=replace(bar, head_tube_angle_deg=stored["head_tube_angle_deg"], current=current),
+    )

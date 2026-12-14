@@ -882,7 +882,10 @@ def test_a_re_analysis_gets_its_own_recommendations(
     storage: Storage, data_dir: Path, fakes: Fakes
 ) -> None:  # FR-38
     save_api_key("sk-ant-test")
-    later = {"recommendations": [GOOD["recommendations"][1] | {"next_change": True}]}
+    later = {
+        "recommendations": [GOOD["recommendations"][1] | {"next_change": True}],
+        "bar_target": None,
+    }
     fakes.claude = FakeClaude(streamed(GOOD), streamed(later))
     bike_id = storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)

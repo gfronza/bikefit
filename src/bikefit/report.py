@@ -3,6 +3,7 @@ from collections.abc import Sequence
 from html import escape
 
 from bikefit.analysis import MIN_USABLE_STROKES, Analysis
+from bikefit.bar_position import BarPosition, Cockpit, bar_position
 from bikefit.calibration import BikeMeasurements, Calibration
 from bikefit.comparison import (
     MEASURED_FIELDS,
@@ -13,7 +14,7 @@ from bikefit.comparison import (
 )
 from bikefit.metrics import Metric, Summary, summarize
 from bikefit.presets import Preset
-from bikefit.recommendations import Recommendations
+from bikefit.recommendations import BarTarget, Recommendations
 from bikefit.setup_snapshot import Setup
 from bikefit.strokes import median_cadence_rpm
 from bikefit.video import Clip
@@ -152,10 +153,75 @@ def _recommendations_section(recommendations: Recommendations | None) -> str:
         + f"<br>Addresses: {escape(', '.join(metric.value for metric in item.metrics))}</li>"
         for item in recommendations.items
     )
+    bar = "" if recommendations.bar is None else _bar_section(recommendations.bar)
     return (
         "<h2>Recommendations</h2>\n"
         f'<p class="next">Next change: {escape(next_change.action)}.</p>\n'
-        f"<ol>\n{items}\n</ol>\n{credit}"
+        f"<ol>\n{items}\n</ol>\n{bar}{credit}"
+    )
+
+
+def _bar_section(bar: BarTarget) -> str:
+    """FR-31.a: each stem and spacer combination with where the solver puts the bar."""
+    forward = "forward" if round(bar.forward_mm) >= 0 else "back"
+    up = "up" if round(bar.up_mm) >= 0 else "down"
+    heading = (
+        "<h3>Bar position</h3>\n"
+        f"<p>Target: the bar {abs(round(bar.forward_mm))} mm {forward} and "
+        f"{abs(round(bar.up_mm))} mm {up} from where it is now. Positions are from the top of "
+        "the head tube.</p>\n"
+    )
+    header = (
+        "<table><tr><th>Option</th><th>Stem</th><th>Spacers</th><th>Ahead</th><th>Up</th>"
+        "<th>From target</th><th>Why</th></tr>\n"
+    )
+    if bar.head_tube_angle_deg is None or bar.current is None:
+        rows = "\n".join(
+            _option_row(f"{number}", option.cockpit, None, None, option.note)
+            for number, option in enumerate(bar.options, start=1)
+        )
+        return (
+            f"{heading}"
+            "<p class=\"flag\">Bar positions need the bike's head tube angle and the test's stem "
+            "length, stem angle and spacer stack.</p>\n"
+            f"{header}{rows}\n</table>\n"
+        )
+    now = bar_position(bar.head_tube_angle_deg, bar.current)
+    target = BarPosition(now.forward_mm + bar.forward_mm, now.up_mm + bar.up_mm)
+    rows = "\n".join(
+        [_option_row("Now", bar.current, now, target, "")]
+        + [
+            _option_row(
+                f"{number}",
+                option.cockpit,
+                bar_position(bar.head_tube_angle_deg, option.cockpit),
+                target,
+                option.note,
+            )
+            for number, option in enumerate(bar.options, start=1)
+        ]
+    )
+    return f"{heading}{header}{rows}\n</table>\n"
+
+
+def _option_row(
+    label: str,
+    cockpit: Cockpit,
+    place: BarPosition | None,
+    target: BarPosition | None,
+    note: str,
+) -> str:
+    stem = f"{cockpit.stem_length_mm:g} mm at {cockpit.stem_angle_deg:g}°"
+    if place is None or target is None:
+        where = "<td>not computed</td><td></td><td></td>"
+    else:
+        where = (
+            f"<td>{round(place.forward_mm)} mm</td><td>{round(place.up_mm)} mm</td>"
+            f"<td>{round(place.distance_to(target))} mm</td>"
+        )
+    return (
+        f"<tr><td>{label}</td><td>{stem}</td><td>{cockpit.spacer_stack_mm:g} mm</td>"
+        f"{where}<td>{escape(note)}</td></tr>"
     )
 
 

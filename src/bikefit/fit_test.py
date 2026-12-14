@@ -2,11 +2,12 @@ import shutil
 import uuid
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
 from bikefit.analysis import analyze
+from bikefit.bar_position import Cockpit
 from bikefit.bike import Bike
 from bikefit.calibration import Calibration
 from bikefit.claude import ClientFactory, Outcome, client_for
@@ -124,7 +125,25 @@ def recommend_for(
         record.cadence_rpm,
         record.usable_strokes,
     )
-    return recommend(facts, model, now, make_client)
+    outcome = recommend(facts, model, now, make_client)
+    if outcome.value is None or (bar := outcome.value.bar) is None:
+        return outcome
+    # Keep what the solver needs, so the report can place the bar without the bike or test.
+    placed = replace(
+        bar, head_tube_angle_deg=bike.geometry.head_tube_angle_deg, current=cockpit(setup)
+    )
+    return replace(outcome, value=replace(outcome.value, bar=placed))
+
+
+def cockpit(setup: Setup) -> Cockpit | None:
+    """The test's stem and spacers, or None when any wasn't recorded."""
+    if (
+        setup.stem_length_mm is None
+        or setup.stem_angle_deg is None
+        or setup.spacer_stack_mm is None
+    ):
+        return None
+    return Cockpit(setup.stem_length_mm, setup.stem_angle_deg, setup.spacer_stack_mm)
 
 
 def profile_flags(cadence_rpm: float | None, test_power_w: int, profile: Profile) -> list[str]:

@@ -12,6 +12,7 @@ import pytest
 from test_claude import error, unreachable
 from test_storage import CALIBRATION
 
+from bikefit.bar_position import Cockpit
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import BikeMeasurements
 from bikefit.claude import FALLBACK_BETA, ClaudeCall, Outcome, save_api_key
@@ -23,12 +24,16 @@ from bikefit.profile import Discipline, Profile
 from bikefit.recommendations import (
     SCHEMA,
     SYSTEM,
+    BarTarget,
+    ComponentOption,
     Direction,
     Parameter,
     Recommendation,
     Recommendations,
     fit_facts,
+    from_json,
     recommend,
+    to_json,
 )
 from bikefit.report import RECOMMENDATIONS_SLOT, complete_report
 from bikefit.setup_snapshot import Setup
@@ -41,7 +46,7 @@ FACTS = '{"metrics": []}'
 
 type Respond = Callable[[httpx2.Request], httpx2.Response]
 
-GOOD = {
+GOOD: dict[str, Any] = {
     "recommendations": [
         {
             "parameter": "saddle_height",
@@ -59,7 +64,8 @@ GOOD = {
             "metrics": ["hip_tdc", "torso"],
             "next_change": False,
         },
-    ]
+    ],
+    "bar_target": None,
 }
 GOOD_ITEMS = (
     Recommendation(
@@ -196,7 +202,10 @@ def test_an_empty_answer_means_no_changes() -> None:
     save_api_key("sk-ant-test")
 
     outcome = recommend(
-        FACTS, MODEL, lambda: NOW, FakeClaude(streamed({"recommendations": []})).client
+        FACTS,
+        MODEL,
+        lambda: NOW,
+        FakeClaude(streamed({"recommendations": [], "bar_target": None})).client,
     )
 
     assert outcome.value == Recommendations(MODEL, ())
@@ -212,7 +221,10 @@ def test_enum_values_are_read_whatever_their_case() -> None:
     }
 
     outcome = recommend(
-        FACTS, MODEL, lambda: NOW, FakeClaude(streamed({"recommendations": [entry]})).client
+        FACTS,
+        MODEL,
+        lambda: NOW,
+        FakeClaude(streamed({"recommendations": [entry], "bar_target": None})).client,
     )
 
     assert outcome.value == Recommendations(MODEL, GOOD_ITEMS[:1])
@@ -220,7 +232,7 @@ def test_enum_values_are_read_whatever_their_case() -> None:
 
 def with_first(**changes: object) -> dict[str, Any]:
     first, second = GOOD["recommendations"]
-    return {"recommendations": [first | changes, second]}
+    return {"recommendations": [first | changes, second], "bar_target": None}
 
 
 @pytest.mark.parametrize(
@@ -228,7 +240,7 @@ def with_first(**changes: object) -> dict[str, Any]:
     [
         (with_first(next_change=False), "exactly one recommendation must be the next change"),
         (
-            {"recommendations": [GOOD["recommendations"][0]] * 2},
+            {"recommendations": [GOOD["recommendations"][0]] * 2, "bar_target": None},
             "exactly one recommendation must be the next change",
         ),
         (with_first(amount=0), "amount 0 must be a number above 0"),
@@ -569,3 +581,182 @@ def test_a_recommendations_call_stays_within_the_cost_cap() -> None:  # NFR-9
 
     opus_output_usd_per_token = 20 / 1_000_000
     assert claude.body()["max_tokens"] * opus_output_usd_per_token <= 0.45  # leaves the input
+
+
+BAR_TARGET: dict[str, Any] = {
+    "forward_mm": -10,
+    "up_mm": 5,
+    "options": [
+        {
+            "stem_length_mm": 90,
+            "stem_angle_deg": -6,
+            "spacer_stack_mm": 20,
+            "note": "Same stem, shorter.",
+        },
+        {"stem_length_mm": 100, "stem_angle_deg": 6, "spacer_stack_mm": 10, "note": "Flip <it>."},
+    ],
+}
+OPTIONS = (
+    ComponentOption(Cockpit(90, -6, 20), "Same stem, shorter."),
+    ComponentOption(Cockpit(100, 6, 10), "Flip <it>."),
+)
+
+
+def test_claude_can_set_a_bar_target_with_component_options() -> None:  # FR-31.a
+    save_api_key("sk-ant-test")
+    claude = FakeClaude(streamed(GOOD | {"bar_target": BAR_TARGET}))
+
+    outcome = recommend(FACTS, MODEL, lambda: NOW, claude.client)
+
+    assert outcome.value == Recommendations(MODEL, GOOD_ITEMS, BarTarget(-10, 5, OPTIONS))
+    assert "bar_target" in SCHEMA["required"]
+
+
+def with_option(**changes: object) -> dict[str, Any]:
+    first, second = BAR_TARGET["options"]
+    return GOOD | {"bar_target": BAR_TARGET | {"options": [first | changes, second]}}
+
+
+def test_a_slammed_stem_is_a_valid_option() -> None:
+    save_api_key("sk-ant-test")
+
+    outcome = recommend(
+        FACTS, MODEL, lambda: NOW, FakeClaude(streamed(with_option(spacer_stack_mm=0))).client
+    )
+
+    assert outcome.value is not None and outcome.value.bar is not None
+    assert outcome.value.bar.options[0].cockpit == Cockpit(90, -6, 0)
+
+
+@pytest.mark.parametrize(
+    ("answer", "problem"),
+    [
+        (with_option(stem_length_mm=0), "stem length 0 mm must be above 0"),
+        (with_option(stem_angle_deg=95), "stem angle 95° must be between -90 and 90"),
+        (with_option(spacer_stack_mm=-5), "spacer stack -5 mm can't be negative"),
+        (with_option(spacer_stack_mm="10"), "'10' must be a number"),
+        (
+            GOOD | {"bar_target": BAR_TARGET | {"options": []}},
+            "a bar target needs a stem and spacer combination",
+        ),
+        (GOOD | {"bar_target": BAR_TARGET | {"up_mm": True}}, "True must be a number"),
+    ],
+)
+def test_an_impossible_component_option_is_refused(answer: object, problem: str) -> None:
+    save_api_key("sk-ant-test")
+
+    outcome = recommend(FACTS, MODEL, lambda: NOW, FakeClaude(streamed(answer)).client)
+
+    assert outcome.problem == f"Claude's answer can't be used ({problem})"
+
+
+@pytest.mark.parametrize(
+    ("geometry", "setup", "head_tube", "current"),
+    [
+        (
+            Geometry(head_tube_angle_deg=73),
+            Setup(180, stem_length_mm=100, stem_angle_deg=-6, spacer_stack_mm=20),
+            73,
+            Cockpit(100, -6, 20),
+        ),
+        (Geometry(), Setup(180, stem_length_mm=100, stem_angle_deg=-6), None, None),
+        (
+            Geometry(head_tube_angle_deg=73),
+            Setup(180, stem_length_mm=100, spacer_stack_mm=20),
+            73,
+            None,
+        ),
+        (
+            Geometry(head_tube_angle_deg=73),
+            Setup(180, stem_angle_deg=-6, spacer_stack_mm=20),
+            73,
+            None,
+        ),
+    ],
+)
+def test_the_target_keeps_what_the_solver_needs(
+    tmp_path: Path,
+    geometry: Geometry,
+    setup: Setup,
+    head_tube: float | None,
+    current: Cockpit | None,
+) -> None:
+    save_api_key("sk-ant-test")
+    claude = FakeClaude(streamed(GOOD | {"bar_target": BAR_TARGET}))
+    bike = Bike("Terravox Evo", Side.LEFT, "gravel", geometry)
+
+    outcome = recommend_for(
+        record(), bike, setup, CALIBRATION, None, tmp_path, MODEL, lambda: NOW, claude.client
+    )
+
+    assert outcome.value is not None
+    assert outcome.value.bar == BarTarget(-10, 5, OPTIONS, head_tube, current)
+
+
+def test_the_report_places_each_option_against_the_target() -> None:  # AC-30, FR-31.a
+    bar = BarTarget(-10, 5, OPTIONS, 73, Cockpit(100, -6, 20))
+
+    html = complete_report(SLOTTED, Recommendations(MODEL, GOOD_ITEMS, bar))
+
+    # Now: (92.3, 38.2); target (82.3, 43.2); 90 mm stem: (82.5, 36.3), 6.9 mm off;
+    # 100 mm at +6° on 10 mm: (89.1, 48.6), 8.7 mm off.
+    assert (
+        "<h3>Bar position</h3>\n"
+        "<p>Target: the bar 10 mm back and 5 mm up from where it is now. Positions are from the "
+        "top of the head tube.</p>\n"
+        "<table><tr><th>Option</th><th>Stem</th><th>Spacers</th><th>Ahead</th><th>Up</th>"
+        "<th>From target</th><th>Why</th></tr>\n"
+        "<tr><td>Now</td><td>100 mm at -6°</td><td>20 mm</td><td>92 mm</td><td>38 mm</td>"
+        "<td>11 mm</td><td></td></tr>\n"
+        "<tr><td>1</td><td>90 mm at -6°</td><td>20 mm</td><td>82 mm</td><td>36 mm</td>"
+        "<td>7 mm</td><td>Same stem, shorter.</td></tr>\n"
+        "<tr><td>2</td><td>100 mm at 6°</td><td>10 mm</td><td>89 mm</td><td>49 mm</td>"
+        "<td>9 mm</td><td>Flip &lt;it&gt;.</td></tr>\n"
+        "</table>\n"
+    ) in html
+    assert html.index("</ol>") < html.index("<h3>Bar position</h3>") < html.index("Suggested by")
+
+
+@pytest.mark.parametrize(("head_tube", "current"), [(None, Cockpit(100, -6, 20)), (73, None)])
+def test_without_the_head_tube_angle_or_cockpit_positions_are_not_computed(
+    head_tube: float | None, current: Cockpit | None
+) -> None:
+    bar = BarTarget(8, -4, OPTIONS[:1], head_tube, current)
+
+    html = complete_report(SLOTTED, Recommendations(MODEL, GOOD_ITEMS, bar))
+
+    assert "<p>Target: the bar 8 mm forward and 4 mm down from where it is now." in html
+    assert (
+        "<p class=\"flag\">Bar positions need the bike's head tube angle and the test's stem "
+        "length, stem angle and spacer stack.</p>"
+    ) in html
+    assert (
+        "<tr><td>1</td><td>90 mm at -6°</td><td>20 mm</td><td>not computed</td><td></td><td></td>"
+        "<td>Same stem, shorter.</td></tr>"
+    ) in html
+
+
+@pytest.mark.parametrize(
+    "bar",
+    [
+        BarTarget(-10, 5, OPTIONS, 73, Cockpit(100, -6, 20)),
+        BarTarget(-10, 5, OPTIONS, None, None),
+        None,
+    ],
+)
+def test_a_bar_target_survives_storage(tmp_path: Path, bar: BarTarget | None) -> None:
+    stored = Recommendations(MODEL, GOOD_ITEMS, bar)
+    with Storage(tmp_path / "bikefit.db") as storage:
+        bike_id = storage.add_bike(Bike("Terravox Evo", Side.LEFT, "gravel", Geometry()))
+        test_id = storage.add_test(
+            FitTest(bike_id, NOW, "IMG.MOV", None, Setup(180), CALIBRATION), record(stored)
+        )
+
+        assert storage.latest_analysis(test_id).recommendations == stored
+
+
+def test_recommendations_saved_before_bar_targets_still_load() -> None:
+    saved = to_json(Recommendations(MODEL, GOOD_ITEMS))
+    older = json.dumps({k: v for k, v in json.loads(saved).items() if k != "bar_target"})
+
+    assert from_json(older) == Recommendations(MODEL, GOOD_ITEMS)
