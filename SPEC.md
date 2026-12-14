@@ -672,6 +672,16 @@ NFR-5 (scale) is a statement of scope and has no test.
 4. **Continuity Camera control.** Can OpenCV select the iPhone feed at 1080p 60 fps and avoid slow
    auto-exposure? If not, is a small AVFoundation capture helper acceptable within the Python
    constraint?
+   - Amended 2026-12-14: answered: no for OpenCV, yes for a helper. OpenCV's AVFoundation
+     backend gives the iPhone feed at 1080p 30 fps only, picks cameras by an index that doesn't
+     follow macOS's order, and exposes no exposure control. A PyObjC AVFoundation helper (the
+     rider approved PyObjC as a dependency) picks the iPhone by its Continuity flag and, holding
+     the device's configuration lock across session start, held 1080p 60 fps wirelessly for
+     49 s with no gaps. macOS offers no exposure modes for the iPhone and attaches no exposure
+     time to frames, so shutter speed can't be set or read; brightness stayed within 1.5 levels
+     over the ride, with no hunting. A 48 s ride analysed with 54 of 55 strokes usable. 2 of 6
+     sessions started at 30 fps, so capture must check the delivered rate and restart.
+     Method: `spikes/avfoundation_probe.py`, `spikes/continuity_probe.py`.
 5. **Preset contents.** Which sources set the starting ranges for the three presets (e.g. Holmes
    25–35° knee flexion at BDC, which is 145–155° interior)? Or will you supply your own?
    - Amended 2026-12-13: answered: ship the researched ranges in `docs/preset-ranges.md`. They
