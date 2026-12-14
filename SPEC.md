@@ -199,6 +199,13 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
 - **FR-19:** The system shall ignore landmark samples whose confidence is below a threshold
   (configurable, default 0.5). It shall drop a stroke when any landmark a metric needs is ignored
   in more than 10% of that stroke's frames.
+  - Amended 2026-12-13: it shall also drop a stroke when the hip, knee or ankle is missing or
+    ignored anywhere within a quarter stroke of either boundary (or that window runs past the
+    clip), or when the foot is ignored at BDC. Each metric uses only frames where its own
+    landmarks are confident. Reason: near BDC the ankle-to-hip distance is flat over many
+    frames, so a boundary can land beside a gap that hides the real BDC; on a real clip this
+    kept a partial revolution (79 rpm, knee angle 12° off). The threshold stays a fixed 0.5
+    until the Settings screen exists.
 - **FR-20:** The system shall report, for each metric:
   - the median and interquartile range over the usable strokes
   - a test quality score: usable strokes divided by detected strokes, as a percentage
