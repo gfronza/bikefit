@@ -1,8 +1,4 @@
-import os
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no display in tests
-
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 
 import numpy as np
 import pytest
@@ -25,10 +21,7 @@ CLICKS = [
 ]
 
 
-@pytest.fixture(scope="module", autouse=True)
-def app() -> Iterator[QApplication]:
-    existing = QApplication.instance()
-    yield existing if isinstance(existing, QApplication) else QApplication([])
+pytestmark = pytest.mark.usefixtures("qapp")
 
 
 @pytest.fixture

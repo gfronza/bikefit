@@ -8,3 +8,11 @@ class ClipError(BikefitError):
 
 class CalibrationError(BikefitError):
     """Calibration clicks or a saved calibration are unusable."""
+
+
+class ProfileError(BikefitError):
+    """A rider profile value is missing or impossible."""
+
+
+class StorageError(BikefitError):
+    """The local database can't be used."""
