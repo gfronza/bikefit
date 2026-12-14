@@ -245,6 +245,10 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   change in every metric median and every setup field since that test.
 - **FR-27:** The system shall warn when more than one setup field changed since the previous test
   of the same bike.
+  - Amended 2026-12-14: a measured field (saddle height, setback, reach, drop) counts as changed
+    only when it moved more than 5 mm, shown to the whole mm; test power and notes don't count
+    (power has its own warning, FR-22.b). Reason: clicks are good to 5 mm (NFR-4), so two
+    clicks of an unchanged bike would otherwise read as a change.
 - **FR-28:** The system shall chart each metric's median across all tests of a bike.
 
 ### Claude interpretation
