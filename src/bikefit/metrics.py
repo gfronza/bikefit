@@ -6,8 +6,10 @@ from enum import StrEnum
 
 import numpy as np
 
-from bikefit.strokes import Stroke
+from bikefit.strokes import BDC_SEARCH_TURNS, STROKE_JOINTS, Stroke
 from bikefit.tracking import Joint, Pose
+
+MAX_IGNORED_SHARE = 0.10
 
 
 class Metric(StrEnum):
@@ -36,38 +38,61 @@ class Summary:
     iqr: float
 
 
+# Every joint some metric uses; the heel is drawn but never measured.
+METRIC_JOINTS = frozenset(Joint) - {Joint.HEEL}
+
+
 def stroke_metrics(
     timestamps_s: Sequence[float], poses: Sequence[Pose | None], stroke: Stroke
-) -> tuple[dict[Metric, float], KeyFrames]:
-    """FR-17 metrics for one stroke. Uncalibrated, "horizontal" is the image's x axis."""
-    tracked = {
-        i: pose
-        for i, (t, pose) in enumerate(zip(timestamps_s, poses, strict=True))
-        if pose is not None and stroke.start_s <= t < stroke.end_s
-    }
-    frames = list(tracked)
-    forward = _forward(tracked.values())
-    bdc = frames[0]  # strokes start at BDC
-    tdc = min(frames, key=lambda i: _distance(tracked[i], Joint.ANKLE, Joint.HIP))
+) -> tuple[dict[Metric, float], KeyFrames] | None:
+    """FR-17 metrics for one stroke, or None when FR-19 drops it.
+
+    A stroke is dropped when some measured joint is missing or low-confidence in more than
+    10% of its frames, when the foot is unsure at BDC, or when anything is unsure within
+    the BDC search window around either boundary: BDC may then lie in the gap, cutting the
+    stroke short. Each metric uses only frames where its own joints are confident.
+    Uncalibrated, "horizontal" is the image's x axis.
+    """
+    in_stroke = [i for i, t in enumerate(timestamps_s) if stroke.start_s <= t < stroke.end_s]
+    for joint in METRIC_JOINTS:
+        ignored = sum(1 for i in in_stroke if not _confident(poses, i, joint))
+        if ignored > MAX_IGNORED_SHARE * len(in_stroke):
+            return None
+    if not _boundaries_are_certain(timestamps_s, poses, stroke):
+        return None
+    bdc = in_stroke[0]
+    if not _confident(poses, bdc, Joint.FOOT):
+        return None
+
+    def frames_with(*joints: Joint) -> list[Pose]:
+        return [pose for i in in_stroke if (pose := _confident_pose(poses, i, *joints))]
+
+    def interior(a: Joint, vertex: Joint, b: Joint) -> list[float]:
+        return [_interior(pose, a, vertex, b) for pose in frames_with(a, vertex, b)]
+
+    pose_at = {i: pose for i in in_stroke if (pose := poses[i]) is not None}
+    forward = _forward(frames_with(Joint.WRIST, Joint.HIP))
+    tdc = min(
+        (i for i in in_stroke if _confident(poses, i, *STROKE_JOINTS)),
+        key=lambda i: _distance(pose_at[i], Joint.ANKLE, Joint.HIP),
+    )
     # The ankle, not the toe: toes point down late in the downstroke (SPEC amendment).
-    three_oclock = max(frames, key=lambda i: forward * tracked[i][Joint.ANKLE].x)
-    knee = {i: _interior(tracked[i], Joint.HIP, Joint.KNEE, Joint.ANKLE) for i in frames}
-    ankle = {i: _interior(tracked[i], Joint.KNEE, Joint.ANKLE, Joint.FOOT) for i in frames}
+    three_oclock = max(
+        (i for i in in_stroke if _confident(poses, i, Joint.ANKLE)),
+        key=lambda i: forward * pose_at[i][Joint.ANKLE].x,
+    )
+    ankle = interior(Joint.KNEE, Joint.ANKLE, Joint.FOOT)
     metrics = {
-        Metric.KNEE_BDC: knee[bdc],
-        Metric.KNEE_TDC: knee[tdc],
-        Metric.HIP_TDC: min(
-            _interior(p, Joint.SHOULDER, Joint.HIP, Joint.KNEE) for p in tracked.values()
+        Metric.KNEE_BDC: _interior(pose_at[bdc], Joint.HIP, Joint.KNEE, Joint.ANKLE),
+        Metric.KNEE_TDC: _interior(pose_at[tdc], Joint.HIP, Joint.KNEE, Joint.ANKLE),
+        Metric.HIP_TDC: min(interior(Joint.SHOULDER, Joint.HIP, Joint.KNEE)),
+        Metric.TORSO: statistics.fmean(
+            _torso(pose, forward) for pose in frames_with(Joint.SHOULDER, Joint.HIP)
         ),
-        Metric.TORSO: statistics.fmean(_torso(p, forward) for p in tracked.values()),
-        Metric.SHOULDER: statistics.fmean(
-            _interior(p, Joint.HIP, Joint.SHOULDER, Joint.ELBOW) for p in tracked.values()
-        ),
-        Metric.ELBOW: statistics.fmean(
-            _interior(p, Joint.SHOULDER, Joint.ELBOW, Joint.WRIST) for p in tracked.values()
-        ),
-        Metric.ANKLE_BDC: ankle[bdc],
-        Metric.ANKLE_RANGE: max(ankle.values()) - min(ankle.values()),
+        Metric.SHOULDER: statistics.fmean(interior(Joint.HIP, Joint.SHOULDER, Joint.ELBOW)),
+        Metric.ELBOW: statistics.fmean(interior(Joint.SHOULDER, Joint.ELBOW, Joint.WRIST)),
+        Metric.ANKLE_BDC: _interior(pose_at[bdc], Joint.KNEE, Joint.ANKLE, Joint.FOOT),
+        Metric.ANKLE_RANGE: max(ankle) - min(ankle),
     }
     return metrics, KeyFrames(bdc=bdc, tdc=tdc, three_oclock=three_oclock)
 
@@ -83,6 +108,39 @@ def summarize(per_stroke: Sequence[Mapping[Metric, float]]) -> dict[Metric, Summ
 def _forward(poses: Iterable[Pose]) -> float:
     """+1 if the rider faces image right, -1 if left: the hands are ahead of the hip."""
     return 1.0 if statistics.median(p[Joint.WRIST].x - p[Joint.HIP].x for p in poses) > 0 else -1.0
+
+
+def _boundaries_are_certain(
+    timestamps_s: Sequence[float], poses: Sequence[Pose | None], stroke: Stroke
+) -> bool:
+    """Whether every frame stroke detection searched for each BDC was there and confident.
+
+    Near BDC the ankle's distance from the hip is flat over many frames, so the boundary can
+    land several frames from a gap that hides the real BDC. A window running off either end
+    of the clip is uncertain in the same way.
+    """
+    half_window = BDC_SEARCH_TURNS * (stroke.end_s - stroke.start_s)
+    for boundary in (stroke.start_s, stroke.end_s):
+        if boundary - half_window < timestamps_s[0] or boundary + half_window > timestamps_s[-1]:
+            return False
+        if not all(
+            _confident(poses, i, *STROKE_JOINTS)
+            for i, t in enumerate(timestamps_s)
+            if abs(t - boundary) <= half_window
+        ):
+            return False
+    return True
+
+
+def _confident_pose(poses: Sequence[Pose | None], index: int, *joints: Joint) -> Pose | None:
+    """The pose at `index` if it exists and every given joint is confident there."""
+    if (pose := poses[index]) is None:
+        return None
+    return pose if all(pose[joint].confident for joint in joints) else None
+
+
+def _confident(poses: Sequence[Pose | None], index: int, *joints: Joint) -> bool:
+    return _confident_pose(poses, index, *joints) is not None
 
 
 def _interior(pose: Pose, a: Joint, vertex: Joint, b: Joint) -> float:

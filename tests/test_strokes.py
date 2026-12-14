@@ -115,6 +115,20 @@ def test_stray_landmarks_far_off_the_circle_do_not_move_its_centre() -> None:
     assert len(detect_strokes(timestamps, tuple(strayed))) == 20
 
 
+def test_low_confidence_ankle_samples_are_left_out() -> None:  # FR-19
+    timestamps, poses = pedalling_track(90, 20)
+    confused = list(poses)
+    # Bursts of a third of a turn where the tracker, unsure, puts the ankle on the far side
+    # of the circle: kept, they would wind the angle back and lose turns.
+    for start in range(200, len(confused) - 60, 400):
+        for i in range(start, start + 53):
+            ankle = confused[i][Joint.ANKLE]  # type: ignore[index]  # every pose is present
+            far_side = Landmark(2 * CENTRE[0] - ankle.x, 2 * CENTRE[1] - ankle.y, 0.2)
+            confused[i] = {**with_thigh(0, 0), Joint.ANKLE: far_side}
+
+    assert len(detect_strokes(timestamps, tuple(confused))) == 20
+
+
 def test_finds_no_strokes_while_the_foot_is_still_but_jittering() -> None:
     rng = np.random.default_rng(1)
     timestamps = tuple(i / 240 for i in range(240 * 30))

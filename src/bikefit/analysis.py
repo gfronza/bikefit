@@ -13,6 +13,7 @@ from bikefit.video import Clip, iter_frames
 SAMPLE_COUNT = 6
 SAMPLE_MAX_WIDTH = 960
 SKELETON_BGR = (0, 255, 0)
+MIN_USABLE_STROKES = 15  # FR-21
 _CHAINS = (
     (Joint.SHOULDER, Joint.ELBOW, Joint.WRIST),
     (Joint.SHOULDER, Joint.HIP, Joint.KNEE, Joint.ANKLE, Joint.HEEL, Joint.FOOT, Joint.ANKLE),
@@ -33,20 +34,36 @@ class KeyFrame:
 
 
 @dataclass(frozen=True, slots=True)
+class MeasuredStroke:
+    stroke: Stroke
+    metrics: Mapping[Metric, float]
+
+
+@dataclass(frozen=True, slots=True)
 class Analysis:
     tracker: TrackerInfo
     poses: tuple[Pose | None, ...]
     """One entry per frame, aligned with `Clip.timestamps_s`."""
     samples: tuple[SampleFrame, ...]
     strokes: tuple[Stroke, ...]
-    stroke_metrics: tuple[Mapping[Metric, float], ...]
-    """One entry per stroke."""
+    """Every detected stroke, usable or not."""
+    usable: tuple[MeasuredStroke, ...]
+    """The strokes FR-19 kept, with their metrics."""
     key_frames: tuple[KeyFrame, ...]
-    """BDC, TDC and 3 o'clock of the middle stroke, skeleton drawn."""
+    """BDC, TDC and 3 o'clock of the middle usable stroke, skeleton drawn."""
 
     @property
     def tracked_frames(self) -> int:
         return sum(pose is not None for pose in self.poses)
+
+    @property
+    def quality_pct(self) -> float | None:
+        """FR-20: usable strokes as a share of detected ones; None with no strokes."""
+        return 100 * len(self.usable) / len(self.strokes) if self.strokes else None
+
+    @property
+    def low_confidence(self) -> bool:
+        return len(self.usable) < MIN_USABLE_STROKES
 
 
 def analyze(clip: Clip, tracker: Tracker) -> Analysis:
@@ -63,14 +80,19 @@ def analyze(clip: Clip, tracker: Tracker) -> Analysis:
         if index in sample_at:
             samples.append(SampleFrame(timestamp_s, _sample_jpeg(frame, pose, clip)))
     strokes = detect_strokes(clip.timestamps_s, poses)
-    measured = [stroke_metrics(clip.timestamps_s, poses, stroke) for stroke in strokes]
-    middle = measured[len(measured) // 2][1] if measured else None
+    usable: list[MeasuredStroke] = []
+    key_frames: list[KeyFrames] = []
+    for stroke in strokes:
+        if (measured := stroke_metrics(clip.timestamps_s, poses, stroke)) is not None:
+            usable.append(MeasuredStroke(stroke, measured[0]))
+            key_frames.append(measured[1])
+    middle = key_frames[len(key_frames) // 2] if key_frames else None
     return Analysis(
         tracker=tracker.info,
         poses=tuple(poses),
         samples=tuple(samples),
         strokes=strokes,
-        stroke_metrics=tuple(metrics for metrics, _ in measured),
+        usable=tuple(usable),
         key_frames=() if middle is None else _key_frames(clip, poses, middle),
     )
 

@@ -1,8 +1,15 @@
 import math
+from collections.abc import Mapping, Sequence
 
 import pytest
 
-from bikefit.metrics import KeyFrames, Metric, Summary, stroke_metrics, summarize
+from bikefit.metrics import (
+    KeyFrames,
+    Metric,
+    Summary,
+    stroke_metrics,
+    summarize,
+)
 from bikefit.strokes import Stroke
 from bikefit.tracking import Joint, Landmark, Pose
 
@@ -47,21 +54,30 @@ def rider(thigh_deg: float, knee_deg: float, ankle_deg: float) -> Pose:
     return {joint: Landmark(x=x, y=y, visibility=1.0) for joint, (x, y) in points.items()}
 
 
-# One stroke of five frames: BDC, forward, TDC, back, then the next BDC (outside the stroke).
-FRAMES = (
+# One turn in four frames: BDC, forward, TDC, back.
+TURN = (
     rider(thigh_deg=-70, knee_deg=150, ankle_deg=100),  # BDC: leg long, ankle far from hip
     # Toe pointing down, so the TDC frame's toe is farther forward though its ankle isn't.
     rider(thigh_deg=-30, knee_deg=110, ankle_deg=150),
     rider(thigh_deg=-5, knee_deg=70, ankle_deg=85),  # TDC: knee bent, ankle close to hip
     rider(thigh_deg=-40, knee_deg=115, ankle_deg=105),
-    rider(thigh_deg=-70, knee_deg=150, ankle_deg=100),
 )
-TIMESTAMPS = (0.0, 0.2, 0.4, 0.6, 0.8)
+# The stroke 0-0.8 s, with a frame on either side of it so both boundaries have neighbours.
+FRAMES = (TURN[3], *TURN, TURN[0], TURN[1])
+TIMESTAMPS = (-0.2, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
 STROKE = Stroke(0.0, 0.8)
 
 
 def mirrored(pose: Pose) -> Pose:
     return {j: Landmark(IMAGE_WIDTH - p.x, p.y, p.visibility) for j, p in pose.items()}
+
+
+def measure(
+    timestamps: Sequence[float], frames: Sequence[Pose | None], stroke: Stroke = STROKE
+) -> tuple[dict[Metric, float], KeyFrames]:
+    measured = stroke_metrics(timestamps, frames, stroke)
+    assert measured is not None, "stroke dropped"
+    return measured
 
 
 @pytest.fixture(params=["facing left", "facing right"])
@@ -72,7 +88,7 @@ def frames(request: pytest.FixtureRequest) -> tuple[Pose, ...]:
 def test_computes_every_metric_from_known_joint_positions(
     frames: tuple[Pose, ...],
 ) -> None:  # AC-17
-    metrics, _ = stroke_metrics(TIMESTAMPS, frames, STROKE)
+    metrics, _ = measure(TIMESTAMPS, frames)
 
     expected = {
         Metric.KNEE_BDC: 150.0,
@@ -91,10 +107,143 @@ def test_computes_every_metric_from_known_joint_positions(
 
 
 def test_finds_the_key_frames_of_a_stroke(frames: tuple[Pose, ...]) -> None:
-    _, key = stroke_metrics(TIMESTAMPS, frames, STROKE)
+    _, key = measure(TIMESTAMPS, frames)
 
     # 3 o'clock is where the ankle, not the toe, is farthest forward.
-    assert key == KeyFrames(bdc=0, tdc=2, three_oclock=1)
+    assert key == KeyFrames(bdc=1, tdc=3, three_oclock=2)
+
+
+# A 100-frame stroke, the turn 25 times over, with 30 frames each side: more than the quarter
+# stroke stroke detection searches around each boundary for BDC. Frames 1/128 s apart, so
+# every time is exact in binary.
+STEP = 1 / 128
+LONG_TIMESTAMPS = tuple(i * STEP for i in range(-30, 131))
+LONG_FRAMES = tuple(TURN[i % 4] for i in range(-30, 131))
+LONG_STROKE = Stroke(0.0, 100 * STEP)
+
+
+def at(k: int) -> int:
+    """Index into LONG_FRAMES of the stroke's k-th frame."""
+    return k + 30
+
+
+BDC = at(0)
+MIDDLE = range(at(40), at(60))  # clear of both boundaries' search windows
+
+
+def unsure(pose: Pose, joint: Joint, visibility: float = 0.3) -> Pose:
+    """`joint` thrown somewhere wild, at low confidence."""
+    return {**pose, joint: Landmark(x=0.0, y=0.0, visibility=visibility)}
+
+
+def long_stroke(
+    changed: Mapping[int, Pose | None], first: int = 0
+) -> tuple[dict[Metric, float], KeyFrames] | None:
+    frames = [changed.get(i, pose) for i, pose in enumerate(LONG_FRAMES)]
+    return stroke_metrics(LONG_TIMESTAMPS[first:], frames[first:], LONG_STROKE)
+
+
+def unsure_in_middle(joint: Joint, count: int, visibility: float = 0.3) -> dict[int, Pose | None]:
+    return {i: unsure(LONG_FRAMES[i], joint, visibility) for i in MIDDLE[:count]}
+
+
+# Every joint a metric uses: all but the heel.
+MEASURED = [
+    Joint.SHOULDER,
+    Joint.ELBOW,
+    Joint.WRIST,
+    Joint.HIP,
+    Joint.KNEE,
+    Joint.ANKLE,
+    Joint.FOOT,
+]
+
+
+@pytest.mark.parametrize("joint", MEASURED)
+@pytest.mark.parametrize(("count", "kept"), [(5, True), (10, True), (11, False)])
+def test_drops_a_stroke_when_a_joint_is_unsure_in_over_a_tenth_of_it(
+    joint: Joint, count: int, kept: bool
+) -> None:  # AC-19
+    assert (long_stroke(unsure_in_middle(joint, count)) is not None) == kept
+
+
+@pytest.mark.parametrize(("visibility", "kept"), [(0.5, True), (0.49, False)])
+def test_confidence_below_one_half_is_unsure(visibility: float, kept: bool) -> None:
+    assert (long_stroke(unsure_in_middle(Joint.KNEE, 11, visibility)) is not None) == kept
+
+
+def test_the_heel_is_not_measured_so_never_drops_a_stroke() -> None:
+    assert long_stroke(unsure_in_middle(Joint.HEEL, 20)) is not None
+
+
+def test_frames_without_the_rider_count_against_every_joint() -> None:
+    assert long_stroke(dict.fromkeys(MIDDLE[:11])) is None
+
+
+@pytest.mark.parametrize(
+    ("k", "kept"),
+    [
+        (-25, False),
+        (-1, False),
+        (0, False),
+        (3, False),  # boundaries can land several frames past a gap hiding the real BDC
+        (25, False),
+        (26, True),
+        (74, True),
+        (75, False),
+        (100, False),
+        (125, False),
+    ],
+)
+def test_drops_a_stroke_when_a_boundary_search_window_has_an_unsure_frame(
+    k: int, kept: bool
+) -> None:
+    # Each boundary's window is a quarter stroke (25 frames) either side of it.
+    assert (long_stroke({at(k): unsure(LONG_FRAMES[at(k)], Joint.KNEE)}) is not None) == kept
+
+
+def test_drops_a_stroke_whose_search_window_starts_before_the_clip() -> None:
+    assert long_stroke({}, first=at(-24)) is None
+    assert long_stroke({}, first=at(-25)) is not None
+
+
+def test_drops_a_stroke_when_the_foot_is_unsure_at_bdc() -> None:
+    assert long_stroke({BDC: unsure(LONG_FRAMES[BDC], Joint.FOOT)}) is None
+
+
+@pytest.mark.parametrize(
+    ("frame", "joint"),
+    [
+        (BDC, Joint.WRIST),  # an unsure wrist at BDC leaves BDC alone
+        (at(42), Joint.KNEE),  # a later TDC frame
+        (at(41), Joint.ANKLE),  # would be farthest forward, so 3 o'clock
+        (at(41), Joint.SHOULDER),
+        (at(41), Joint.HIP),
+        (at(41), Joint.ELBOW),
+        (at(41), Joint.FOOT),
+    ],
+)
+def test_unsure_samples_in_a_kept_stroke_do_not_count(frame: int, joint: Joint) -> None:
+    clean = long_stroke({})
+    assert clean is not None
+
+    measured = long_stroke({frame: unsure(LONG_FRAMES[frame], joint)})
+
+    assert measured is not None
+    assert measured[0] == pytest.approx(clean[0])
+    assert measured[1] == clean[1]
+
+
+def test_an_unsure_ankle_beside_the_hip_is_not_tdc() -> None:
+    clean = long_stroke({})
+    assert clean is not None
+    frame = LONG_FRAMES[at(41)]
+    beside_hip = Landmark(x=HIP[0], y=HIP[1] + 10, visibility=0.3)
+
+    measured = long_stroke({at(41): {**frame, Joint.ANKLE: beside_hip}})
+
+    assert measured is not None
+    assert measured[1] == clean[1]
 
 
 def test_summarizes_each_metric_as_median_and_interquartile_range() -> None:

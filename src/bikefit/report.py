@@ -1,7 +1,7 @@
 import base64
 from html import escape
 
-from bikefit.analysis import Analysis
+from bikefit.analysis import MIN_USABLE_STROKES, Analysis
 from bikefit.metrics import Metric, summarize
 from bikefit.strokes import median_cadence_rpm
 from bikefit.video import Clip
@@ -10,7 +10,8 @@ from bikefit.video import Clip
 def render_report(clip: Clip, analysis: Analysis) -> str:
     """Render a self-contained HTML report: inline styles and images, nothing external."""
     tracker = analysis.tracker
-    cadence = median_cadence_rpm(analysis.strokes)
+    cadence = median_cadence_rpm([measured.stroke for measured in analysis.usable])
+    quality = analysis.quality_pct
     dropped_pct = 100 * clip.dropped_frames / clip.expected_frames
     rows = {
         "Clip": escape(clip.path.name),
@@ -19,13 +20,20 @@ def render_report(clip: Clip, analysis: Analysis) -> str:
         "Duration": f"{clip.duration_s:.2f} s",
         "Resolution": f"{clip.width} &times; {clip.height}",
         "Rider found": f"{analysis.tracked_frames} of {clip.frame_count} frames",
-        "Pedal strokes": str(len(analysis.strokes)),
-        "Median cadence": "none detected" if cadence is None else f"{cadence:.0f} rpm",
+        "Pedal strokes": f"{len(analysis.usable)} usable of {len(analysis.strokes)} detected",
+        "Quality score": "none" if quality is None else f"{quality:.0f}%",
+        "Median cadence": "no usable strokes" if cadence is None else f"{cadence:.0f} rpm",
         "Tracker": escape(f"{tracker.name} ({tracker.model})"),
         "Tracker version": escape(tracker.version),
         "Tracker settings": escape(", ".join(f"{k}={v}" for k, v in tracker.settings.items())),
     }
     items = "\n".join(f"<dt>{label}</dt><dd>{value}</dd>" for label, value in rows.items())
+    flag = (
+        f'<p class="flag">Low confidence: {len(analysis.usable)} usable strokes, '
+        f"fewer than the {MIN_USABLE_STROKES} needed.</p>"
+        if analysis.low_confidence
+        else ""
+    )
     metrics = _metrics_table(analysis)
     key_figures = "\n".join(
         _figure(f"{frame.label}, {frame.timestamp_s:.2f} s", frame.jpeg)
@@ -48,10 +56,12 @@ table {{ border-collapse: collapse; }}
 th, td {{ padding: 0.2rem 0.8rem; text-align: right; }}
 th:first-child, td:first-child {{ text-align: left; }}
 img {{ width: 100%; }}
+.flag {{ padding: 0.5rem 0.8rem; background: #fff3cd; border-left: 4px solid #d39e00; }}
 </style>
 </head>
 <body>
 <h1>BikeFit report</h1>
+{flag}
 <dl>
 {items}
 </dl>
@@ -67,16 +77,16 @@ img {{ width: 100%; }}
 
 
 def _metrics_table(analysis: Analysis) -> str:
-    if not analysis.stroke_metrics:
-        return "<p>No pedal strokes detected.</p>"
+    if not analysis.usable:
+        return "<p>No usable pedal strokes.</p>"
     rows = "\n".join(
         f"<tr><td>{escape(metric.value)}</td><td>{summary.median:.1f}°</td>"
         f"<td>{summary.iqr:.1f}°</td></tr>"
-        for metric, summary in summarize(analysis.stroke_metrics).items()
+        for metric, summary in summarize([measured.metrics for measured in analysis.usable]).items()
     )
     return (
         f"<table><tr><th>Metric</th><th>Median</th><th>IQR</th></tr>\n{rows}\n</table>\n"
-        f"<p>Over {len(analysis.stroke_metrics)} strokes. "
+        f"<p>Over {len(analysis.usable)} usable strokes. "
         f"{escape(Metric.TORSO.value)} is against the image horizontal until calibration.</p>"
     )
 

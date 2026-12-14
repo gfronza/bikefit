@@ -22,11 +22,19 @@ class Joint(StrEnum):
     FOOT = "foot"
 
 
+MIN_CONFIDENCE = 0.5
+
+
 @dataclass(frozen=True, slots=True)
 class Landmark:
     x: float
     y: float
     visibility: float
+
+    @property
+    def confident(self) -> bool:
+        """FR-19: samples below this confidence are ignored."""
+        return self.visibility >= MIN_CONFIDENCE
 
 
 type Pose = Mapping[Joint, Landmark]

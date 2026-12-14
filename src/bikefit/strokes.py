@@ -14,6 +14,8 @@ MIN_TRAVEL_THIGHS = 0.3
 BDC_SEARCH_TURNS = 0.25
 # Slower than 30 rpm means the rider stopped pedalling during the "stroke".
 MAX_STROKE_S = 2.0
+# Stroke detection only uses samples where these are confident.
+STROKE_JOINTS = (Joint.HIP, Joint.KNEE, Joint.ANKLE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,9 +40,14 @@ def detect_strokes(
     back can't split a stroke. Each boundary then moves to the nearby frame where the ankle
     is farthest from the hip: BDC as the spec defines it, which on a real, non-circular
     ankle path is off the line through the centre. A turn only counts if the ankle really
-    travelled a pedal circle, which rules out jitter while not pedalling.
+    travelled a pedal circle, which rules out jitter while not pedalling. Low-confidence
+    samples are left out, so a misplaced ankle can't add or split turns.
     """
-    tracked = [(t, pose) for t, pose in zip(timestamps_s, poses, strict=True) if pose is not None]
+    tracked = [
+        (t, pose)
+        for t, pose in zip(timestamps_s, poses, strict=True)
+        if pose is not None and all(pose[j].confident for j in STROKE_JOINTS)
+    ]
     if len(tracked) < 2:
         return ()
     t = np.array([time for time, _ in tracked])
