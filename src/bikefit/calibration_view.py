@@ -2,7 +2,7 @@ from typing import override
 
 import cv2
 from cv2.typing import MatLike
-from PySide6.QtCore import QEventLoop, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEventLoop, QPointF, QRectF, QSizeF, Qt, Signal
 from PySide6.QtGui import (
     QCloseEvent,
     QColor,
@@ -13,11 +13,14 @@ from PySide6.QtGui import (
     QPaintEvent,
     QPen,
 )
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QWidget
 
 from bikefit.calibration import Pixel, Point
+from bikefit.guides import click_example
 
 PROMPT_HEIGHT = 36
+EXAMPLE = QSizeF(200, 150)  # beside the frame; the frame's default width leaves room for it
 HINTS = {Point.REAR_AXLE: " (the trainer's axle on a direct-drive trainer)"}
 MARKER = QColor(255, 40, 200)  # magenta: rare on bikes and rooms
 
@@ -27,24 +30,36 @@ class CalibrationView(QWidget):
 
     closed = Signal()
 
-    def __init__(self, frame: MatLike, max_size: tuple[int, int] = (1280, 760)) -> None:
+    def __init__(self, frame: MatLike, max_size: tuple[int, int] = (1080, 760)) -> None:
         super().__init__()
         height, width = frame.shape[:2]
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         self._image = QImage(rgb.data, width, height, 3 * width, QImage.Format.Format_RGB888).copy()
         self._scale = min(1.0, max_size[0] / width, max_size[1] / height)
+        self._shown = QRectF(0, 0, round(width * self._scale), round(height * self._scale))
+        self._examples = {point: QSvgRenderer(str(click_example(point))) for point in Point}
         self._clicks: list[Pixel] = []
         self.accepted = False
         self.setWindowTitle("BikeFit calibration")
-        self.setFixedSize(round(width * self._scale), round(height * self._scale) + PROMPT_HEIGHT)
+        self.setFixedSize(
+            round(self._shown.width() + EXAMPLE.width()),
+            round(max(self._shown.height(), EXAMPLE.height())) + PROMPT_HEIGHT,
+        )
+
+    @property
+    def example_area(self) -> QRectF:
+        return QRectF(self._shown.topRight(), EXAMPLE)
+
+    def asked(self) -> Point | None:
+        """The point the next click sets, or None once all six are in."""
+        return list(Point)[len(self._clicks)] if len(self._clicks) < len(Point) else None
 
     def points(self) -> dict[Point, Pixel] | None:
         """The clicked points in frame pixels, once all six are in and Enter was pressed."""
         return dict(zip(Point, self._clicks, strict=True)) if self.accepted else None
 
     def prompt(self) -> str:
-        if len(self._clicks) < len(Point):
-            point = list(Point)[len(self._clicks)]
+        if (point := self.asked()) is not None:
             return (
                 f"Click the {point.value}{HINTS.get(point, '')}: "
                 f"{len(self._clicks) + 1} of {len(Point)}. Backspace undoes."
@@ -54,7 +69,7 @@ class CalibrationView(QWidget):
     @override
     def mousePressEvent(self, event: QMouseEvent) -> None:
         position = event.position()
-        if len(self._clicks) < len(Point) and position.y() < self.height() - PROMPT_HEIGHT:
+        if len(self._clicks) < len(Point) and self._shown.contains(position):
             self._clicks.append((position.x() / self._scale, position.y() / self._scale))
             self.update()
 
@@ -77,8 +92,11 @@ class CalibrationView(QWidget):
     @override
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
-        image_height = self.height() - PROMPT_HEIGHT
-        painter.drawImage(QRectF(0, 0, self.width(), image_height), self._image)
+        painter.fillRect(self.rect(), Qt.GlobalColor.white)
+        painter.drawImage(self._shown, self._image)
+        if (asked := self.asked()) is not None:
+            self._examples[asked].render(painter, self.example_area)
+        painter.setClipRect(self._shown)  # a label near the edge mustn't cover the example
         painter.setPen(QPen(MARKER, 2))
         for point, (x, y) in zip(Point, self._clicks, strict=False):
             centre = QPointF(x * self._scale, y * self._scale)
@@ -86,10 +104,12 @@ class CalibrationView(QWidget):
             painter.drawLine(centre - QPointF(12, 0), centre + QPointF(12, 0))
             painter.drawLine(centre - QPointF(0, 12), centre + QPointF(0, 12))
             painter.drawText(centre + QPointF(10, -10), point.value)
-        painter.fillRect(0, image_height, self.width(), PROMPT_HEIGHT, Qt.GlobalColor.black)
+        painter.setClipping(False)
+        prompt_top = self.height() - PROMPT_HEIGHT
+        painter.fillRect(0, prompt_top, self.width(), PROMPT_HEIGHT, Qt.GlobalColor.black)
         painter.setPen(Qt.GlobalColor.white)
         painter.drawText(
-            QRectF(10, image_height, self.width() - 20, PROMPT_HEIGHT),
+            QRectF(10, prompt_top, self.width() - 20, PROMPT_HEIGHT),
             Qt.AlignmentFlag.AlignVCenter,
             self.prompt(),
         )
@@ -97,7 +117,7 @@ class CalibrationView(QWidget):
 
 
 def click_points(
-    frame: MatLike, max_size: tuple[int, int] = (1280, 760)
+    frame: MatLike, max_size: tuple[int, int] = (1080, 760)
 ) -> dict[Point, Pixel] | None:
     """Open the calibration window and wait; None if it's closed before saving.
 

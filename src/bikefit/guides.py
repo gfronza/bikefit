@@ -3,7 +3,14 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from bikefit.calibration import Point
+
 ILLUSTRATIONS = Path(__file__).parent / "illustrations"
+
+
+def click_example(point: Point) -> Path:
+    """The drawing that highlights where to click for this calibration point (FR-43)."""
+    return ILLUSTRATIONS / f"click_{point.name.lower()}.svg"
 
 
 @dataclass(frozen=True, slots=True)
