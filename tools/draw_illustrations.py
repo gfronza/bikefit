@@ -258,7 +258,7 @@ def _power() -> str:
 TILT = math.radians(73)  # head tube angle
 UP = (-math.cos(TILT), -math.sin(TILT))  # up the steerer
 FORWARD = (math.sin(TILT), -math.cos(TILT))  # square to the steerer, ahead
-HEAD_TUBE_TOP = (130.0, 180.0)
+HEAD_TUBE_TOP = (150.0, 180.0)
 STEM_AXIS = (HEAD_TUBE_TOP[0] + 40 * UP[0], HEAD_TUBE_TOP[1] + 40 * UP[1])  # 25 mm of spacers
 STEM_RISE = 0.0  # a -17 degree stem on a 73 degree head tube sits level
 BAR_CENTRE = (STEM_AXIS[0] + 160 * math.cos(STEM_RISE), STEM_AXIS[1] - 160 * math.sin(STEM_RISE))
@@ -320,7 +320,7 @@ def _stem_angle() -> str:
             ACCENT,
             2.5,
         )
-        + text((square[0], square[1] - 12), "square to the steerer", 12, ACCENT)
+        + text((square[0], square[1] - 12), "square to the steerer", 12, ACCENT, "end")
         + text((STEM_AXIS[0] + 100, STEM_AXIS[1] - 45), "stem angle", 14, ACCENT, "end")
         + line(
             (STEM_AXIS[0] + 102, STEM_AXIS[1] - 40),
@@ -343,7 +343,7 @@ def _spacer_stack() -> str:
         + extension(HEAD_TUBE_TOP, along(a, back, 6))
         + extension(STEM_AXIS, along(b, back, 6))
         + arrow(a, b)
-        + text((a[0] - 14, (a[1] + b[1]) / 2 + 5), "spacer stack", 14, ACCENT, "end")
+        + text((a[0] - 14, (a[1] + b[1]) / 2 + 5), "spacers", 14, ACCENT, "end")
         + caption("head tube top to the middle of the stem clamp")
     )
 
@@ -371,15 +371,15 @@ def _crank_length() -> str:
 
 @drawing("wheelbase")
 def _wheelbase() -> str:
-    below = WHEEL_R + REAR[1] + 12
+    below = WHEEL_R + REAR[1] + 4
     return scene(
         bike()
-        + extension(REAR, (REAR[0], below + 8))
-        + extension(FRONT, (FRONT[0], below + 8))
+        + extension(REAR, (REAR[0], below + 5))
+        + extension(FRONT, (FRONT[0], below + 5))
         + arrow((REAR[0], below), (FRONT[0], below))
+        + text(((REAR[0] + FRONT[0]) / 2, below + 20), "axle centre to axle centre", LABEL, ACCENT)
         + dot(REAR, 6, ACCENT)
-        + dot(FRONT, 6, ACCENT),
-        caption("axle centre to axle centre", ACCENT),
+        + dot(FRONT, 6, ACCENT)
     )
 
 

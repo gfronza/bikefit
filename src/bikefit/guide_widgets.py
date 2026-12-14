@@ -88,12 +88,23 @@ def with_help(field: QWidget, name: str) -> QWidget:
     return row
 
 
-def confirm_typical(parent: QWidget, values: Mapping[str, float | None], confirm: Confirm) -> bool:
-    """False when the rider declines to keep a value outside its typical range."""
+def confirm_typical(
+    parent: QWidget,
+    values: Mapping[str, float | None],
+    confirm: Confirm,
+    kept: Mapping[str, float | None] | None = None,
+) -> bool:
+    """False when the rider declines to keep a value outside its typical range.
+
+    Values equal to `kept`, the ones already saved, were confirmed then and aren't asked again.
+    """
+    kept = kept or {}
     warnings = [
         warning
         for name, value in values.items()
-        if value is not None and (warning := GUIDES[name].warning(value)) is not None
+        if value is not None
+        and value != kept.get(name)
+        and (warning := GUIDES[name].warning(value)) is not None
     ]
     if not warnings:
         return True

@@ -83,12 +83,8 @@ class ProfilePage(QWidget):
                 flexibility_notes=self.flexibility_notes.toPlainText(),
                 injury_notes=self.injury_notes.toPlainText(),
             )
-            typed = {
-                "height_mm": profile.height_mm,
-                "inseam_mm": profile.inseam_mm,
-                "test_power_w": profile.test_power_w,
-            }
-            if not confirm_typical(self, {k: v or None for k, v in typed.items()}, self._confirm):
+            saved = self._storage.load_profile()
+            if not confirm_typical(self, _guided(profile), self._confirm, _guided(saved)):
                 self.status.setText("Not saved: check the values outside their typical range.")
                 return
             self._storage.save_profile(profile)
@@ -105,6 +101,17 @@ class ProfilePage(QWidget):
         self.discipline.setCurrentIndex(self.discipline.findData(profile.discipline))
         self.flexibility_notes.setPlainText(profile.flexibility_notes)
         self.injury_notes.setPlainText(profile.injury_notes)
+
+
+def _guided(profile: Profile | None) -> dict[str, float | None]:
+    """The profile's guided measurements; 0 means not set."""
+    if profile is None:
+        return {}
+    return {
+        "height_mm": profile.height_mm or None,
+        "inseam_mm": profile.inseam_mm or None,
+        "test_power_w": profile.test_power_w or None,
+    }
 
 
 GEOMETRY_UNITS = {"mm": "mm", "deg": "°"}

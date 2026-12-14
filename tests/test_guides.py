@@ -1,13 +1,16 @@
 from pathlib import Path
 
+import numpy as np
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QToolButton, QWidget
 
 from bikefit.app import ProfilePage
 from bikefit.calibration import Point
 from bikefit.guide_widgets import CameraSetupGuide, GuideDialog
-from bikefit.guides import CAMERA_SETUP, GUIDES, ILLUSTRATIONS
+from bikefit.guides import CAMERA_SETUP, GUIDES, ILLUSTRATIONS, click_example
 from bikefit.storage import Storage
 
 pytestmark = pytest.mark.usefixtures("qapp")
@@ -121,6 +124,10 @@ def test_a_profile_value_outside_its_range_is_saved_only_when_confirmed(tmp_path
         profile = storage.load_profile()
         assert profile is not None
         assert profile.height_mm == 2500
+        page.target_cadence_rpm.setValue(85)
+        page.save_button.click()  # the confirmed height isn't questioned again
+        assert len(asked) == 2
+        assert page.status.text() == "Saved."
 
 
 def test_the_camera_setup_guide_covers_each_part_of_the_setup() -> None:  # FR-44
@@ -137,3 +144,72 @@ def test_the_camera_setup_guide_covers_each_part_of_the_setup() -> None:  # FR-4
     for step in CAMERA_SETUP:
         assert QSvgRenderer(str(step.picture)).isValid(), step.title
         assert len(step.instructions.split()) <= 120
+
+
+def accent_dot(path: Path) -> tuple[float, float]:
+    """Where the drawing's filled highlight dot sits, rendered at 400x300."""
+    image = QImage(400, 300, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.white)
+    painter = QPainter(image)
+    QSvgRenderer(str(path)).render(painter)
+    painter.end()
+    accent = np.zeros((300, 400), dtype=bool)
+    for y in range(300):
+        for x in range(400):
+            colour = image.pixelColor(x, y)
+            accent[y, x] = colour.red() > 190 and 40 < colour.green() < 110 and colour.blue() < 60
+    # Only the filled dot holds a solid 5x5 block; the ring and leader lines are thinner.
+    solid = [
+        (x, y)
+        for y in range(2, 298)
+        for x in range(2, 398)
+        if accent[y - 2 : y + 3, x - 2 : x + 3].all()
+    ]
+    assert solid, f"no highlight in {path.name}"
+    return (sum(x for x, _ in solid) / len(solid), sum(y for _, y in solid) / len(solid))
+
+
+@pytest.mark.parametrize(
+    ("point", "name", "at"),
+    [
+        (Point.REAR_AXLE, "click_rear_axle.svg", (102.6, 212.0)),
+        (Point.FRONT_AXLE, "click_front_axle.svg", (274.2, 212.0)),
+        (Point.BB, "click_bb.svg", (176.7, 223.7)),
+        (Point.SADDLE_TOP, "click_saddle_top.svg", (141.7, 105.5)),
+        (Point.SADDLE_NOSE, "click_saddle_nose.svg", (157.2, 105.9)),
+        (Point.BAR, "click_bar.svg", (268.0, 121.7)),
+    ],
+)
+def test_each_calibration_example_circles_its_own_point(
+    point: Point, name: str, at: tuple[float, float]
+) -> None:  # AC-46: the drawn bike's points, scaled into the page
+    assert click_example(point) == ILLUSTRATIONS / name
+    x, y = accent_dot(click_example(point))
+    assert abs(x - at[0]) < 3 and abs(y - at[1]) < 3, (x, y)
+
+
+def test_a_guides_dialog_shows_that_guides_drawing(tmp_path: Path) -> None:
+    assert {name: guide.illustration for name, guide in GUIDES.items()} == {
+        "height_mm": "height",
+        "inseam_mm": "inseam",
+        "test_power_w": "power",
+        "stem_length_mm": "stem_length",
+        "stem_angle_deg": "stem_angle",
+        "spacer_stack_mm": "spacer_stack",
+        "crank_length_mm": "crank_length",
+        "wheelbase_mm": "wheelbase",
+        "camera_distance_mm": "camera_distance",
+        "tape_saddle_height_mm": "tape_check",
+        "tape_setback_mm": "tape_check",
+    }
+    parent = QWidget()  # Qt deletes the dialog with its parent
+    dialog = GuideDialog(GUIDES["inseam_mm"], parent)
+    shown = dialog.picture.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
+    expected = QImage(shown.size(), QImage.Format.Format_RGB32)
+    expected.fill(Qt.GlobalColor.white)
+    painter = QPainter(expected)
+    QSvgRenderer(str(ILLUSTRATIONS / "inseam.svg")).render(painter)
+    painter.end()
+
+    assert shown.size().toTuple() == (400, 300)
+    assert shown == expected

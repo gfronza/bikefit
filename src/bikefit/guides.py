@@ -87,9 +87,10 @@ GUIDES = {
     "stem_angle_deg": Guide(
         "Stem angle",
         "stem_angle",
-        "The angle printed on the stem, measured from a line square to the steerer. A stem "
-        "that points down when fitted the usual way round is negative, for example -6°. If "
-        "it's flipped to point up, use the positive value.",
+        "The angle printed on the stem, measured from a line square to the steerer, not from "
+        "the floor. Fitted the usual way, logo up, the stem angles down from that line, so the "
+        "value is negative, for example -6°, even though on the bike it often rises above "
+        "level. Flipped, logo down, use the positive value.",
         "°",
         -17,
         35,
@@ -147,9 +148,10 @@ GUIDES = {
     "tape_setback_mm": Guide(
         "Setback (tape)",
         "tape_check",
-        "Hang a plumb line (a string with a weight) from the saddle nose. Measure level from "
-        "the line to the centre of the bottom bracket. This checks the setback the "
-        "calibration clicks found.",
+        "Level the bike first: both axle centres at the same height above the floor, so "
+        "raise the front wheel if the trainer lifts the rear. Hang a plumb line (a string "
+        "with a weight) from the saddle nose and measure level from the line to the centre of "
+        "the bottom bracket. This checks the setback the calibration clicks found.",
         "mm",
         0,
         120,

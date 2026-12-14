@@ -92,9 +92,17 @@ def test_extra_clicks_and_clicks_on_the_prompt_bar_are_ignored(view: Calibration
 
 
 def example_shown(view: CalibrationView) -> QImage:
-    return (
-        view.grab(view.example_area.toRect()).toImage().convertToFormat(QImage.Format.Format_RGB32)
-    )
+    area = view.example_area.toRect()
+    assert view.rect().contains(area)  # beside the frame, inside the window
+    image = view.grab(area).toImage().convertToFormat(QImage.Format.Format_RGB32)
+    assert image.size().toTuple() == (200, 150)
+    return image
+
+
+def blank_example() -> QImage:
+    image = QImage(200, 150, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.white)
+    return image
 
 
 def example_of(point: Point, size: QSize) -> QImage:
@@ -114,15 +122,13 @@ def test_each_click_shows_its_example_point(view: CalibrationView) -> None:  # A
         assert view.asked() is point
         image = example_shown(view)
         assert image == example_of(point, image.size()), point
+        assert image != blank_example(), point
         shown.append(point)
         click(view, at)
 
     assert shown == list(Point)
     assert view.asked() is None
-    blank = example_shown(view)
-    white = QImage(blank.size(), QImage.Format.Format_RGB32)
-    white.fill(Qt.GlobalColor.white)
-    assert blank == white  # nothing left to click
+    assert example_shown(view) == blank_example()  # nothing left to click
 
 
 def test_a_click_on_the_example_is_ignored(view: CalibrationView) -> None:

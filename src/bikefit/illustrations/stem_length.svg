@@ -1,20 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="800" height="600" font-family="Helvetica, Arial, sans-serif">
 <rect width="400" height="300" fill="white"/>
-<line x1="130.0" y1="180.0" x2="151.9" y2="251.7" stroke="#222" stroke-width="30" stroke-linecap="butt"/>
-<path d="M117.6,183.8 L142.4,176.2 L136.6,157.1 L111.7,164.7 Z" stroke="#222" stroke-width="2.5" fill="#e6e6e6" stroke-linecap="round" stroke-linejoin="round"/>
-<line x1="118.3" y1="141.7" x2="278.3" y2="141.7" stroke="#222" stroke-width="20" stroke-linecap="round"/>
-<path d="M108.9,165.6 L97.2,127.3 L127.8,117.9 L139.5,156.2 Z" stroke="#222" stroke-width="3" fill="white" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="278.3" cy="141.7" r="18" stroke="#222" stroke-width="4" fill="white"/>
-<line x1="105.1" y1="98.7" x2="153.4" y2="256.5" stroke="#9aa0a6" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="5 4"/>
-<circle cx="118.3" cy="141.7" r="4" stroke="#d9480f" stroke-width="0" fill="#d9480f"/>
-<circle cx="278.3" cy="141.7" r="4" stroke="#d9480f" stroke-width="0" fill="#d9480f"/>
-<line x1="118.3" y1="141.7" x2="118.3" y2="80.7" stroke="#d9480f" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="3 3"/>
-<line x1="278.3" y1="141.7" x2="278.3" y2="80.7" stroke="#d9480f" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="3 3"/>
-<line x1="118.3" y1="86.7" x2="278.3" y2="86.7" stroke="#d9480f" stroke-width="2.5" stroke-linecap="round"/>
-<line x1="118.3" y1="86.7" x2="126.4" y2="90.7" stroke="#d9480f" stroke-width="2.5" stroke-linecap="round"/>
-<line x1="118.3" y1="86.7" x2="126.4" y2="82.8" stroke="#d9480f" stroke-width="2.5" stroke-linecap="round"/>
-<line x1="278.3" y1="86.7" x2="270.2" y2="82.8" stroke="#d9480f" stroke-width="2.5" stroke-linecap="round"/>
-<line x1="278.3" y1="86.7" x2="270.2" y2="90.7" stroke="#d9480f" stroke-width="2.5" stroke-linecap="round"/>
-<text x="198.3" y="74.7" font-size="14" fill="#d9480f" text-anchor="middle">stem length</text>
+<line x1="150.0" y1="180.0" x2="171.9" y2="251.7" stroke="#222" stroke-width="30" stroke-linecap="butt"/>
+<path d="M137.6,183.8 L162.4,176.2 L156.6,157.1 L131.7,164.7 Z" stroke="#222" stroke-width="2.5" fill="#e6e6e6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="138.3" y1="141.7" x2="298.3" y2="141.7" stroke="#222" stroke-width="20" stroke-linecap="round"/>
+<path d="M128.9,165.6 L117.2,127.3 L147.8,117.9 L159.5,156.2 Z" stroke="#222" stroke-width="3" fill="white" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="298.3" cy="141.7" r="18" stroke="#222" stroke-width="4" fill="white"/>
+<line x1="125.1" y1="98.7" x2="173.4" y2="256.5" stroke="#9aa0a6" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="5 4"/>
+<circle cx="138.3" cy="141.7" r="4" stroke="#d9480f" stroke-width="0" fill="#d9480f"/>
+<circle cx="298.3" cy="141.7" r="4" stroke="#d9480f" stroke-width="0" fill="#d9480f"/>
+<line x1="138.3" y1="141.7" x2="138.3" y2="80.7" stroke="#d9480f" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="3 3"/>
+<line x1="298.3" y1="141.7" x2="298.3" y2="80.7" stroke="#d9480f" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="3 3"/>
+<line x1="138.3" y1="86.7" x2="298.3" y2="86.7" stroke="#d9480f" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="138.3" y1="86.7" x2="146.4" y2="90.7" stroke="#d9480f" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="138.3" y1="86.7" x2="146.4" y2="82.8" stroke="#d9480f" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="298.3" y1="86.7" x2="290.2" y2="82.8" stroke="#d9480f" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="298.3" y1="86.7" x2="290.2" y2="90.7" stroke="#d9480f" stroke-width="2.5" stroke-linecap="round"/>
+<text x="218.3" y="74.7" font-size="14" fill="#d9480f" text-anchor="middle">stem length</text>
 <text x="200.0" y="290.0" font-size="13" fill="#9aa0a6" text-anchor="middle">steerer centre to bar centre, as printed on the stem</text>
 </svg>
