@@ -82,6 +82,10 @@ is slightly rolled. Every "horizontal" and "vertical" below is relative to road 
 | Saddle-to-bar reach / drop | Horizontal / vertical distance from saddle nose to the clicked bar contact point. Drop is positive when the bar is below the saddle. |
 | KOPS offset | Horizontal distance from the knee landmark to the pedal spindle at 3 o'clock. Positive means the knee is ahead of the spindle. |
 
+Amended 2026-12-13: 3 o'clock is the frame where the **ankle** is farthest forward, not the toe.
+Reason: toes point down late in the downstroke, so on a real clip the toe peaked ~90 ms (about
+4:30 on the crank) after the crank was horizontal, which would skew KOPS (FR-18).
+
 ### Rider profile and bikes
 
 - **FR-1:** The system shall store one rider profile:
