@@ -8,10 +8,12 @@ from datetime import datetime
 from pathlib import Path
 
 from bikefit.analysis import analyze
+from bikefit.bike import Bike
 from bikefit.calibration import Calibration
 from bikefit.errors import SetupError, StorageError
 from bikefit.metrics import Metric, Summary, summarize
 from bikefit.presets import load_preset
+from bikefit.profile import Profile
 from bikefit.report import render_report
 from bikefit.strokes import median_cadence_rpm
 from bikefit.tracking import Side, Tracker, TrackerInfo
@@ -86,28 +88,49 @@ class FitTest:
 
 def analyze_for_test(
     clip: Clip,
-    side: Side,
-    preset_name: str,
+    bike: Bike,
+    setup: Setup,
     calibration: Calibration,
+    profile: Profile | None,
     presets_dir: Path,
     track_with: TrackerFactory,
     now: Callable[[], datetime],
     progress: Progress | None = None,
 ) -> AnalysisRecord:
-    """Analyze a clip and render its report against the bike's preset as it is now."""
-    preset = load_preset(presets_dir, preset_name)
-    with track_with(side) as tracker:
+    """Analyze a clip and render its report against the bike's preset and the rider's
+    profile as they are now."""
+    preset = load_preset(presets_dir, bike.preset)
+    with track_with(bike.side) as tracker:
         analysis = analyze(clip, tracker, progress)
     per_stroke = [measured.metrics for measured in analysis.usable]
+    cadence = median_cadence_rpm([measured.stroke for measured in analysis.usable])
+    flags = () if profile is None else profile_flags(cadence, setup.test_power_w, profile)
     return AnalysisRecord(
         created_at=now(),
         tracker=analysis.tracker,
         detected_strokes=len(analysis.strokes),
         usable_strokes=len(analysis.usable),
-        cadence_rpm=median_cadence_rpm([measured.stroke for measured in analysis.usable]),
+        cadence_rpm=cadence,
         metrics=summarize(per_stroke) if per_stroke else {},
-        report_html=render_report(clip, analysis, calibration, preset),
+        report_html=render_report(clip, analysis, calibration, preset, flags),
     )
+
+
+def profile_flags(cadence_rpm: float | None, test_power_w: int, profile: Profile) -> list[str]:
+    """FR-22: a test ridden off the rider's usual cadence or power isn't comparable."""
+    flags = []
+    # Compare the cadence as the report shows it, so a flag never contradicts the number.
+    if cadence_rpm is not None and abs(round(cadence_rpm) - profile.target_cadence_rpm) > 5:
+        flags.append(
+            f"Cadence {round(cadence_rpm)} rpm is more than 5 rpm off your "
+            f"{profile.target_cadence_rpm} rpm target; joint angles change with cadence."
+        )
+    if abs(test_power_w - profile.test_power_w) > 5:
+        flags.append(
+            f"Test power {test_power_w} W is more than 5 W off your standard "
+            f"{profile.test_power_w} W; joint angles change with effort."
+        )
+    return flags
 
 
 def store_clip(source: Path, clips_dir: Path) -> str:

@@ -464,3 +464,21 @@ def test_switching_tabs_keeps_typed_values_and_takes_up_edits_from_other_tabs(
     tabs.setCurrentWidget(window.profile)
     tabs.setCurrentWidget(page)
     assert (page.wheelbase_mm.text(), page.test_power_w.value()) == ("1070", 200)
+
+
+def test_the_saved_report_flags_power_and_cadence_off_the_profile(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-22, FR-22.a
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(200)
+    imported_and_calibrated(page)
+
+    page.analyze_button.click()
+    wait_idle(page)
+
+    (test_id,) = storage.load_tests(bike_id)
+    report = storage.latest_analysis(test_id).report_html
+    assert "Test power 200 W is more than 5 W off your standard 180 W" in report
+    assert "Cadence 120 rpm is more than 5 rpm off your 90 rpm target" in report

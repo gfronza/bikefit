@@ -227,14 +227,16 @@ class FitTestPage(QWidget):
             self.status.setText(f"Not analyzed: {err}.")
             return
         bike = self._storage.load_bikes()[bike_id]
+        profile = self._storage.load_profile()
         created_at = self._clock()
 
         def work(progress: Progress) -> tuple[AnalysisRecord, str]:
             record = analyze_for_test(
                 clip,
-                bike.side,
-                bike.preset,
+                bike,
+                setup,
                 calibration,
+                profile,
                 self._data_dir / "presets",
                 self._track_with,
                 self._clock,

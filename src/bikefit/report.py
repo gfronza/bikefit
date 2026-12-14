@@ -1,4 +1,5 @@
 import base64
+from collections.abc import Sequence
 from html import escape
 
 from bikefit.analysis import MIN_USABLE_STROKES, Analysis
@@ -10,7 +11,11 @@ from bikefit.video import Clip
 
 
 def render_report(
-    clip: Clip, analysis: Analysis, calibration: Calibration | None, preset: Preset | None
+    clip: Clip,
+    analysis: Analysis,
+    calibration: Calibration | None,
+    preset: Preset | None,
+    extra_flags: Sequence[str] = (),
 ) -> str:
     """Render a self-contained HTML report: inline styles and images, nothing external."""
     tracker = analysis.tracker
@@ -44,6 +49,7 @@ def render_report(
         )
     if calibration is not None and calibration.level_warning is not None:
         flags.append(calibration.level_warning)
+    flags.extend(extra_flags)
     flag = "\n".join(f'<p class="flag">{escape(text)}</p>' for text in flags)
     metrics = _metrics_table(analysis, preset)
     key_figures = "\n".join(

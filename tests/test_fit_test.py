@@ -7,15 +7,19 @@ from typing import Any
 import pytest
 from test_analysis import FIXTURES, INFO, CirclingAnkleTracker
 
+from bikefit.bike import Bike, Geometry
 from bikefit.calibration import Calibration, Point
 from bikefit.errors import SetupError, StorageError
-from bikefit.fit_test import Setup, analyze_for_test, store_clip
+from bikefit.fit_test import Setup, analyze_for_test, profile_flags, store_clip
 from bikefit.metrics import Metric
 from bikefit.presets import install_presets
+from bikefit.profile import Discipline, Profile
 from bikefit.tracking import Side
 from bikefit.video import read_clip
 
 NOW = datetime(2026, 12, 14, 9, 30, tzinfo=UTC)
+BIKE = Bike("Terravox Evo", Side.LEFT, "gravel", Geometry(wheelbase_mm=1067))
+PROFILE = Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", "")
 CALIBRATION = Calibration(
     points={point: (10.0 * i, 50.0) for i, point in enumerate(Point)},
     wheelbase_mm=1067,
@@ -51,9 +55,10 @@ def test_analyzes_a_clip_against_the_bikes_preset(tmp_path: Path) -> None:
 
     record = analyze_for_test(
         clip,
-        Side.LEFT,
-        "gravel",
+        BIKE,
+        Setup(test_power_w=200),
         CALIBRATION,
+        PROFILE,
         tmp_path,
         track_with=lambda side: nullcontext(CirclingAnkleTracker()),
         now=lambda: NOW,
@@ -67,6 +72,9 @@ def test_analyzes_a_clip_against_the_bikes_preset(tmp_path: Path) -> None:
     assert set(record.metrics) == set(Metric)
     assert "<dt>Targets</dt><dd>gravel: " in record.report_html
     assert "1067 mm wheelbase" in record.report_html
+    # The fake rider pedals at 120 rpm and the test ran at 200 W, off a 90 rpm / 180 W profile.
+    assert "Cadence 120 rpm is more than 5 rpm off your 90 rpm target" in record.report_html
+    assert "Test power 200 W is more than 5 W off your standard 180 W" in record.report_html
     assert seen == [(n, clip.frame_count) for n in range(1, clip.frame_count + 1)]
 
 
@@ -81,15 +89,62 @@ def test_a_clip_without_usable_strokes_has_no_metrics(tmp_path: Path) -> None:
 
     record = analyze_for_test(
         read_clip(FIXTURES / "h264_30fps.mp4"),
-        Side.RIGHT,
-        "gravel",
+        BIKE,
+        Setup(test_power_w=180),
         CALIBRATION,
+        None,
         tmp_path,
         track_with=lambda side: nullcontext(Nobody()),
         now=lambda: NOW,
     )
 
     assert (record.usable_strokes, record.cadence_rpm, record.metrics) == (0, None, {})
+    assert "more than 5" not in record.report_html  # no profile, nothing to flag against
+
+
+@pytest.mark.parametrize(
+    ("cadence", "flagged"),
+    [
+        (84.0, True),
+        (86.0, False),
+        (95.0, False),
+        (96.0, True),
+        (84.6, False),
+        (84.4, True),
+        (95.6, True),
+    ],
+)
+def test_flags_a_cadence_more_than_5_rpm_off_target(cadence: float, flagged: bool) -> None:
+    flags = profile_flags(cadence, 180, PROFILE)  # AC-22; judged as shown, to the whole rpm
+
+    assert flags == (
+        [
+            f"Cadence {round(cadence)} rpm is more than 5 rpm off your 90 rpm target;"
+            " joint angles change with cadence."
+        ]
+        if flagged
+        else []
+    )
+
+
+@pytest.mark.parametrize(
+    ("power", "flagged"), [(190, True), (184, False), (175, False), (174, True)]
+)
+def test_flags_a_test_power_more_than_5_w_off_standard(power: int, flagged: bool) -> None:
+    flags = profile_flags(90.0, power, PROFILE)  # AC-22.a
+
+    assert flags == (
+        [
+            f"Test power {power} W is more than 5 W off your standard 180 W;"
+            " joint angles change with effort."
+        ]
+        if flagged
+        else []
+    )
+
+
+def test_a_test_without_usable_strokes_has_no_cadence_to_flag() -> None:
+    assert profile_flags(None, 180, PROFILE) == []
 
 
 def test_stores_a_copy_of_the_clip_under_a_new_name(tmp_path: Path) -> None:
