@@ -6,8 +6,8 @@ from PySide6.QtWidgets import QApplication, QToolButton, QWidget
 
 from bikefit.app import ProfilePage
 from bikefit.calibration import Point
-from bikefit.guide_widgets import GuideDialog
-from bikefit.guides import GUIDES, ILLUSTRATIONS
+from bikefit.guide_widgets import CameraSetupGuide, GuideDialog
+from bikefit.guides import CAMERA_SETUP, GUIDES, ILLUSTRATIONS
 from bikefit.storage import Storage
 
 pytestmark = pytest.mark.usefixtures("qapp")
@@ -121,3 +121,19 @@ def test_a_profile_value_outside_its_range_is_saved_only_when_confirmed(tmp_path
         profile = storage.load_profile()
         assert profile is not None
         assert profile.height_mm == 2500
+
+
+def test_the_camera_setup_guide_covers_each_part_of_the_setup() -> None:  # FR-44
+    parent = QWidget()  # Qt deletes the guide with its parent
+    guide = CameraSetupGuide(parent)
+
+    assert [label.text().split("<br>")[0] for label in guide.steps] == [
+        "<b>Distance and height</b>",
+        "<b>Square to the bike</b>",
+        "<b>Framing</b>",
+        "<b>Lighting</b>",
+        "<b>Clothing</b>",
+    ]
+    for step in CAMERA_SETUP:
+        assert QSvgRenderer(str(step.picture)).isValid(), step.title
+        assert len(step.instructions.split()) <= 120

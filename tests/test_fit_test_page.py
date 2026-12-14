@@ -31,7 +31,7 @@ from bikefit.clips import clip_usage_bytes, delete_clip
 from bikefit.errors import StorageError
 from bikefit.fit_test import FitTest
 from bikefit.fit_test_page import MEASUREMENTS, FitTestPage
-from bikefit.guide_widgets import GuideDialog
+from bikefit.guide_widgets import CameraSetupGuide, GuideDialog
 from bikefit.guides import GUIDES
 from bikefit.live_view import LiveView
 from bikefit.metrics import Metric, Summary
@@ -324,6 +324,18 @@ def test_the_setup_fields_open_their_guides(
     (dialog,) = [w for w in QApplication.topLevelWidgets() if isinstance(w, GuideDialog)]
     assert dialog.instructions.text() == GUIDES["spacer_stack_mm"].instructions
     dialog.close()
+
+
+def test_the_camera_setup_guide_opens_from_the_test_tab(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # AC-47
+    page = page_for(storage, data_dir, fakes)
+
+    page.setup_button.click()
+
+    (guide,) = [w for w in QApplication.topLevelWidgets() if isinstance(w, CameraSetupGuide)]
+    assert len(guide.steps) == 5
+    guide.close()
 
 
 def test_analysis_waits_for_a_clip_and_a_calibration(

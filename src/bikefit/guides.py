@@ -155,3 +155,49 @@ GUIDES = {
         120,
     ),
 }
+
+
+@dataclass(frozen=True, slots=True)
+class SetupStep:
+    title: str
+    illustration: str
+    instructions: str
+
+    @property
+    def picture(self) -> Path:
+        return ILLUSTRATIONS / f"{self.illustration}.svg"
+
+
+# The camera-setup guide (FR-44), shown before a bike's first test.
+CAMERA_SETUP = (
+    SetupStep(
+        "Distance and height",
+        "setup_distance_height",
+        "Put the iPhone on a tripod 2 to 5 m from the bike, on the filmed side, in landscape. "
+        "Set the lens between the height of the bottom bracket and your hip.",
+    ),
+    SetupStep(
+        "Square to the bike",
+        "setup_square",
+        "Aim the camera at right angles to the bike. An angled camera shortens the bike and "
+        "skews every angle it measures.",
+    ),
+    SetupStep(
+        "Framing",
+        "setup_framing",
+        "Frame both axles, your whole body and the bar, with a little space around them. "
+        "Don't zoom, and keep the tripod still from calibration to the end of the test.",
+    ),
+    SetupStep(
+        "Lighting",
+        "setup_lighting",
+        "Light the filmed side evenly. A bright window or lamp behind you turns you into a "
+        "silhouette. If the picture looks grainy, add a lamp: 60 fps needs more light.",
+    ),
+    SetupStep(
+        "Clothing",
+        "setup_clothing",
+        "Wear tight kit that stands out from the background, so your shoulders, elbows, hips, "
+        "knees and ankles are easy to see. Loose shorts or a baggy jacket hide them.",
+    ),
+)

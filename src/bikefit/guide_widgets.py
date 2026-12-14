@@ -6,15 +6,18 @@ from PySide6.QtCore import Qt
 from PySide6.QtSvgWidgets import QSvgWidget
 from PySide6.QtWidgets import (
     QDialog,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QPushButton,
+    QScrollArea,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from bikefit.guides import GUIDES, Guide
+from bikefit.guides import CAMERA_SETUP, GUIDES, Guide
 
 type Confirm = Callable[[QWidget, str], bool]
 
@@ -38,6 +41,35 @@ class GuideDialog(QDialog):
         layout.addWidget(self.picture)
         layout.addWidget(self.instructions)
         layout.addWidget(self.facts)
+
+
+class CameraSetupGuide(QDialog):
+    """How to place and light the camera (FR-44)."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle("Camera setup")
+        self.steps: list[QLabel] = []
+        inner = QWidget()
+        rows = QGridLayout(inner)
+        for row, step in enumerate(CAMERA_SETUP):
+            picture = QSvgWidget(str(step.picture))
+            picture.setFixedSize(320, 240)
+            words = QLabel(f"<b>{step.title}</b><br>{step.instructions}")
+            words.setWordWrap(True)
+            rows.addWidget(picture, row, 0)
+            rows.addWidget(words, row, 1)
+            self.steps.append(words)
+        scroll = QScrollArea()
+        scroll.setWidget(inner)
+        scroll.setWidgetResizable(True)
+        self.done_button = QPushButton("Done")
+        self.done_button.clicked.connect(self.accept)
+        layout = QVBoxLayout(self)
+        layout.addWidget(scroll)
+        layout.addWidget(self.done_button)
+        self.resize(760, 620)
 
 
 def with_help(field: QWidget, name: str) -> QWidget:

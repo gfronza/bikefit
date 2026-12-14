@@ -45,7 +45,7 @@ from bikefit.fit_test import (
 )
 from bikefit.forms import parse_number
 from bikefit.frame_fit import TradeOffs, explain_fit, fit_onto, render_frame_fit
-from bikefit.guide_widgets import Confirm, ask, confirm_typical, with_help
+from bikefit.guide_widgets import CameraSetupGuide, Confirm, ask, confirm_typical, with_help
 from bikefit.live_view import CameraFactory, LiveView
 from bikefit.mediapipe_tracker import MediaPipeTracker
 from bikefit.presets import Preset, load_preset
@@ -136,6 +136,7 @@ class FitTestPage(QWidget):
         self.calibration_label.setWordWrap(True)
         self.analyze_button = QPushButton("Analyze and save")
         self.live_button = QPushButton("Live view")
+        self.setup_button = QPushButton("Camera setup")
         self.progress = QProgressBar()
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -158,7 +159,7 @@ class FitTestPage(QWidget):
 
         form = QFormLayout()
         form.addRow("Bike", self.bike)
-        form.addRow(self.live_button)
+        form.addRow(self.live_button, self.setup_button)
         form.addRow(self.import_button, self.clip_label)
         form.addRow("Test power", with_help(self.test_power_w, "test_power_w"))
         for name, box in self.measurements.items():
@@ -190,6 +191,7 @@ class FitTestPage(QWidget):
         self.bike.currentIndexChanged.connect(self._bike_changed)
         self.import_button.clicked.connect(self.import_clip)
         self.live_button.clicked.connect(self.show_live_view)
+        self.setup_button.clicked.connect(lambda: CameraSetupGuide(self).show())
         self.calibrate_button.clicked.connect(self.calibrate)
         self.analyze_button.clicked.connect(self.analyze_and_save)
         self.report_button.clicked.connect(self.view_report)
