@@ -18,7 +18,8 @@ class Cockpit:
 
 @dataclass(frozen=True, slots=True)
 class BarPosition:
-    """The stem's bar clamp, from the top of the head tube (the frame's stack and reach point)."""
+    """The stem's bar clamp: from the top of the head tube (the frame's stack and reach point),
+    or from the BB centre where a function says so."""
 
     forward_mm: float
     up_mm: float

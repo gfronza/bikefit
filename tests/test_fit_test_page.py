@@ -1082,3 +1082,102 @@ def test_an_unusable_explanation_is_still_recorded_and_the_page_locked_meanwhile
     )
     assert fakes.opened == []
     assert [call.purpose for call in storage.claude_calls()] == ["test explanation"]
+
+
+FRAMED = Bike(
+    "Terravox Evo",
+    Side.LEFT,
+    "gravel",
+    Geometry(stack_mm=600, reach_mm=400, head_tube_angle_deg=73, wheelbase_mm=1067),
+)
+NEXT_FRAME = Bike(
+    "Next", Side.LEFT, "gravel", Geometry(stack_mm=650, reach_mm=420, head_tube_angle_deg=71)
+)
+COCKPIT_SETUP = Setup(180, stem_length_mm=100, stem_angle_deg=-6, spacer_stack_mm=20)
+
+
+def test_a_test_is_fitted_onto_another_frame(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-32, AC-31
+    save_api_key("sk-ant-test")
+    fakes.claude = FakeClaude(streamed({"summary": "Taller.", "trade_offs": ["Short stem."]}))
+    bike_id = storage.add_bike(FRAMED)
+    frame_id = storage.add_bike(NEXT_FRAME)
+    test_id = storage.add_test(
+        FitTest(bike_id, NOW, "A.MOV", None, COCKPIT_SETUP, CALIBRATION), record()
+    )
+    page = page_for(storage, data_dir, fakes)
+    assert [page.new_frame.itemText(i) for i in range(page.new_frame.count())] == ["Next"]
+    assert not page.fit_frame_button.isEnabled()  # no test selected
+    page.tests.item(0).setSelected(True)
+
+    page.fit_frame_button.click()
+    assert not page.fit_frame_button.isEnabled()  # one paid call at a time
+    wait_idle(page)
+
+    assert page.claude_status.text() == "Fit opened."
+    facts = json.loads(fakes.claude.body()["messages"][0]["content"])
+    assert facts["current_frame"]["stack_mm"] == 600  # the test's own bike
+    assert facts["new_frame"]["stack_mm"] == 650
+    (url,) = fakes.opened
+    path = Path(url.toLocalFile())
+    assert path == data_dir / "reports" / f"frame-fit-{test_id}-bike-{frame_id}.html"
+    html = path.read_text(encoding="utf-8")
+    assert "<tr><td>Stem</td><td>100 mm at -6°</td><td>80 mm at -17°</td></tr>" in html
+    assert "<p>Taller.</p>\n<ul>\n<li>Short stem.</li>\n</ul>" in html
+    assert [call.purpose for call in storage.claude_calls()] == ["new-frame fit"]
+
+
+def test_a_fit_without_claude_still_opens(storage: Storage, data_dir: Path, fakes: Fakes) -> None:
+    bike_id = storage.add_bike(FRAMED)
+    storage.add_bike(NEXT_FRAME)
+    storage.add_test(FitTest(bike_id, NOW, "A.MOV", None, COCKPIT_SETUP, CALIBRATION), record())
+    page = page_for(storage, data_dir, fakes)
+    page.tests.item(0).setSelected(True)
+
+    page.fit_frame_button.click()  # no API key
+    wait_idle(page)
+
+    assert page.claude_status.text().startswith("Fit opened without Claude's trade-offs: ")
+    (url,) = fakes.opened
+    assert "<td>80 mm at -17°</td>" in Path(url.toLocalFile()).read_text(encoding="utf-8")
+
+
+def test_a_fit_needs_the_frames_geometry(storage: Storage, data_dir: Path, fakes: Fakes) -> None:
+    bike_id = storage.add_bike(FRAMED)
+    storage.add_bike(Bike("Next", Side.LEFT, "gravel", Geometry(stack_mm=650)))
+    storage.add_test(FitTest(bike_id, NOW, "A.MOV", None, COCKPIT_SETUP, CALIBRATION), record())
+    page = page_for(storage, data_dir, fakes)
+    page.tests.item(0).setSelected(True)
+
+    page.fit_frame_button.click()
+
+    assert page.claude_status.text() == (
+        "Can't fit onto Next: Next needs its stack, reach and head tube angle."
+    )
+    assert fakes.opened == []
+
+
+def test_frames_to_fit_onto_are_the_other_bikes(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    bike_id = storage.add_bike(FRAMED)
+    storage.add_test(FitTest(bike_id, NOW, "A.MOV", None, COCKPIT_SETUP, CALIBRATION), record())
+    page = page_for(storage, data_dir, fakes)
+    page.tests.item(0).setSelected(True)
+    assert page.new_frame.count() == 0
+    assert not page.fit_frame_button.isEnabled()
+
+    storage.add_bike(NEXT_FRAME)
+    page.refresh_bikes()
+
+    assert page.new_frame.itemText(0) == "Next"
+    page.tests.item(0).setSelected(True)
+    assert page.fit_frame_button.isEnabled()
+
+    storage.add_bike(replace(NEXT_FRAME, name="Later"))
+    page.refresh_bikes()
+    page.new_frame.setCurrentIndex(1)
+    page.refresh_bikes()  # every tab switch refreshes
+
+    assert page.new_frame.currentText() == "Later"

@@ -32,7 +32,7 @@ from bikefit.calibration_view import click_points
 from bikefit.claude import ClientFactory, Outcome, client_for
 from bikefit.clips import delete_clip
 from bikefit.comparison import FitTestSummary
-from bikefit.errors import BikefitError, FormError, StorageError
+from bikefit.errors import BikeError, BikefitError, FormError, StorageError
 from bikefit.explanation import Explanation, explain_tests, render_explanation
 from bikefit.fit_test import (
     AnalysisRecord,
@@ -44,6 +44,7 @@ from bikefit.fit_test import (
     store_clip,
 )
 from bikefit.forms import parse_number
+from bikefit.frame_fit import TradeOffs, explain_fit, fit_onto, render_frame_fit
 from bikefit.mediapipe_tracker import MediaPipeTracker
 from bikefit.presets import Preset, load_preset
 from bikefit.recommendations import Recommendations
@@ -148,6 +149,11 @@ class FitTestPage(QWidget):
         self.explain_button.setToolTip("Select two tests (⌘-click) to compare.")
         self.tests.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.delete_clip_button = QPushButton("Delete clip")
+        self.new_frame = QComboBox()
+        self.new_frame.setToolTip(
+            "Add the new frame on the Bikes tab with its stack, reach and HTA."
+        )
+        self.fit_frame_button = QPushButton("Fit onto frame")
 
         form = QFormLayout()
         form.addRow("Bike", self.bike)
@@ -173,6 +179,8 @@ class FitTestPage(QWidget):
         history.addWidget(self.regenerate_button)
         history.addWidget(self.explain_button)
         history.addWidget(self.delete_clip_button)
+        history.addWidget(self.new_frame)
+        history.addWidget(self.fit_frame_button)
         layout = QHBoxLayout(self)
         layout.addLayout(form, stretch=1)
         layout.addLayout(history)
@@ -188,6 +196,7 @@ class FitTestPage(QWidget):
         self.explain_button.clicked.connect(self.explain_differences)
         self.tests.itemSelectionChanged.connect(self._update_buttons)
         self.delete_clip_button.clicked.connect(self.delete_clip)
+        self.fit_frame_button.clicked.connect(self.fit_new_frame)
         self.wheelbase_mm.textChanged.connect(self._wheelbase_changed)
         self.refresh_bikes()
         self._update_buttons()
@@ -205,6 +214,7 @@ class FitTestPage(QWidget):
             self._bike_changed()
         elif chosen is not None:
             self._update_prefill(chosen)
+            self._list_frames()
             # Clips may have been pruned on another tab.
             item = self._selected_test()
             self._list_tests(None if item is None else item.data(Qt.ItemDataRole.UserRole))
@@ -428,6 +438,42 @@ class FitTestPage(QWidget):
         self.claude_status.setText("Asking Claude to explain the differences…")
         self._run(work, show)
 
+    def fit_new_frame(self) -> None:
+        """FR-32: the selected test's position on the chosen frame, with Claude's trade-offs."""
+        item = self._selected_test()
+        bike_id, frame_id = self.bike.currentData(), self.new_frame.currentData()
+        assert item is not None and frame_id is not None, "the button needs a test and a frame"
+        test_id = item.data(Qt.ItemDataRole.UserRole)
+        bikes = self._storage.load_bikes()
+        current, new = bikes[bike_id], bikes[frame_id]
+        test = self._storage.load_tests(bike_id)[test_id]
+        try:
+            now, bar, fit = fit_onto(current, test.setup, test.calibration.measurements, new)
+        except BikeError as err:
+            self.claude_status.setText(f"Can't fit onto {new.name}: {err}.")
+            return
+        model = self._storage.model_id()
+
+        def work(progress: Progress) -> Outcome[TradeOffs]:
+            return explain_fit(
+                current.geometry, now, new.geometry, fit, model, self._clock, self._make_client
+            )
+
+        def show(result: object) -> None:
+            outcome = cast(Outcome[TradeOffs], result)
+            if not self._record_calls(outcome):
+                return
+            page = render_frame_fit(current.name, new.name, now, bar, fit, outcome)
+            self._open_page(f"frame-fit-{test_id}-bike-{frame_id}.html", page)
+            self.claude_status.setText(
+                "Fit opened."
+                if outcome.value is not None
+                else f"Fit opened without Claude's trade-offs: {outcome.problem}."
+            )
+
+        self.claude_status.setText("Asking Claude about the trade-offs…")
+        self._run(work, show)
+
     def _summary(self, bike_id: int, test_id: int) -> FitTestSummary:
         test = self._storage.load_tests(bike_id)[test_id]
         metrics = self._storage.latest_analysis(test_id).metrics
@@ -509,7 +555,17 @@ class FitTestPage(QWidget):
         self._prefilled_wheelbase, self._prefilled_power = self._prefill_for(bike_id)
         self.wheelbase_mm.setText(self._prefilled_wheelbase)
         self.test_power_w.setValue(self._prefilled_power)
+        self._list_frames()
         self._list_tests()
+
+    def _list_frames(self) -> None:
+        """The other bikes, as frames to fit the selected test onto (FR-32)."""
+        chosen = self.new_frame.currentData()
+        self.new_frame.clear()
+        for bike_id, bike in self._storage.load_bikes().items():
+            if bike_id != self.bike.currentData():
+                self.new_frame.addItem(bike.name, bike_id)
+        self.new_frame.setCurrentIndex(max(0, self.new_frame.findData(chosen)))
 
     def _prefill_for(self, bike_id: int | None) -> tuple[str, int]:
         """The wheelbase text and test power a new test of this bike starts from."""
@@ -630,3 +686,4 @@ class FitTestPage(QWidget):
         self.delete_clip_button.setEnabled(idle and has_clip)
         self.regenerate_button.setEnabled(idle and item is not None)
         self.explain_button.setEnabled(idle and len(self.tests.selectedItems()) == 2)
+        self.fit_frame_button.setEnabled(idle and item is not None and self.new_frame.count() > 0)
