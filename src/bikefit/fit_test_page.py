@@ -1,12 +1,11 @@
 import math
-import threading
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import cast
 
 from cv2.typing import MatLike
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
@@ -27,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from bikefit.background import Job
 from bikefit.calibration import Calibration, Pixel, Point
 from bikefit.calibration_view import click_points
 from bikefit.clips import delete_clip
@@ -78,28 +78,6 @@ def now() -> datetime:
 _HAS_CLIP_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
-class _Job(QObject):
-    """Runs slow work off the UI thread; its signals are delivered on the UI thread."""
-
-    progressed = Signal(int, int)
-    succeeded = Signal(object)
-    failed = Signal(str)
-
-    def start(self, work: Callable[[Progress], object]) -> None:
-        threading.Thread(target=self._run, args=(work,), daemon=True).start()
-
-    def _run(self, work: Callable[[Progress], object]) -> None:
-        try:
-            result = work(self.progressed.emit)
-        except BikefitError as err:
-            self.failed.emit(str(err))
-            return
-        except Exception as err:
-            self.failed.emit(f"unexpected {type(err).__name__}: {err}")
-            raise  # the thread's excepthook prints the traceback
-        self.succeeded.emit(result)
-
-
 class FitTestPage(QWidget):
     """Import a clip into a bike, calibrate, analyze and save the test (FR-5, FR-6, FR-37)."""
 
@@ -125,7 +103,7 @@ class FitTestPage(QWidget):
         self._open_url = open_url
         self._clip: Clip | None = None
         self._calibration: Calibration | None = None
-        self._job: _Job | None = None
+        self._job: Job | None = None
         # What the page last filled in itself, so a refresh never overwrites the rider's typing.
         self._prefilled_wheelbase = ""
         self._prefilled_power = 0
@@ -482,7 +460,7 @@ class FitTestPage(QWidget):
         self._update_buttons()
 
     def _run(self, work: Callable[[Progress], object], done: Callable[[object], None]) -> None:
-        job = _Job()
+        job = Job()
         job.progressed.connect(self._progressed)
         job.succeeded.connect(lambda result: self._finish(done, result))
         job.failed.connect(self._failed)

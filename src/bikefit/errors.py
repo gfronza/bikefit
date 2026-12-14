@@ -32,3 +32,7 @@ class SetupError(BikefitError):
 
 class FormError(BikefitError):
     """A typed value can't be read as what its field needs."""
+
+
+class ClaudeError(BikefitError):
+    """A Claude call that couldn't be made or was refused."""

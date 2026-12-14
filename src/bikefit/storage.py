@@ -8,6 +8,7 @@ from typing import Any, Self
 
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import calibration_from_json, calibration_to_json
+from bikefit.claude import DEFAULT_MODEL, ClaudeCall
 from bikefit.errors import StorageError
 from bikefit.fit_test import AnalysisRecord, FitTest
 from bikefit.metrics import Metric, Summary
@@ -83,6 +84,19 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         cadence_rpm REAL,
         metrics TEXT NOT NULL,
         report_html TEXT NOT NULL
+    )
+    """,
+    ),
+    (
+        "CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        """
+    CREATE TABLE claude_call (
+        id INTEGER PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        model TEXT NOT NULL,
+        input_tokens INTEGER NOT NULL,
+        output_tokens INTEGER NOT NULL
     )
     """,
     ),
@@ -298,6 +312,55 @@ class Storage:
                 (test_id,),
             ).fetchall()
         return [_analysis(row) for row in rows]
+
+    def model_id(self) -> str:
+        """FR-41: the model every Claude call uses."""
+        with self._db:
+            row = self._db.execute("SELECT value FROM setting WHERE name = 'model_id'").fetchone()
+        return DEFAULT_MODEL if row is None else str(row[0])
+
+    def set_model_id(self, model: str) -> None:
+        if not (model := model.strip()):
+            raise StorageError("type a model ID")
+        try:
+            with self._db:
+                self._db.execute(
+                    "INSERT INTO setting (name, value) VALUES ('model_id', ?)"
+                    " ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+                    (model,),
+                )
+        except sqlite3.Error as err:
+            raise StorageError(f"can't save the model ID: {err}") from err
+
+    def add_claude_call(self, call: ClaudeCall) -> None:
+        try:
+            with self._db:
+                self._db.execute(
+                    "INSERT INTO claude_call"
+                    " (created_at, purpose, model, input_tokens, output_tokens)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (
+                        call.created_at.isoformat(),
+                        call.purpose,
+                        call.model,
+                        call.input_tokens,
+                        call.output_tokens,
+                    ),
+                )
+        except sqlite3.Error as err:
+            raise StorageError(f"can't record the Claude call: {err}") from err
+
+    def claude_calls(self) -> list[ClaudeCall]:
+        """Every Claude call made, oldest first (FR-35)."""
+        with self._db:
+            rows = self._db.execute(
+                "SELECT created_at, purpose, model, input_tokens, output_tokens"
+                " FROM claude_call ORDER BY id"
+            ).fetchall()
+        return [
+            ClaudeCall(datetime.fromisoformat(created_at), purpose, model, inputs, outputs)
+            for created_at, purpose, model, inputs, outputs in rows
+        ]
 
     def _migrate(self) -> None:
         (version,) = self._db.execute("PRAGMA user_version").fetchone()

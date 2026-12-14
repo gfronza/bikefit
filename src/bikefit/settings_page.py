@@ -1,17 +1,28 @@
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import cast
 
-from PySide6.QtWidgets import QFormLayout, QLabel, QPushButton, QSpinBox, QWidget
+from PySide6.QtWidgets import QFormLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QWidget
 
+from bikefit.background import Job
+from bikefit.claude import (
+    ClaudeCall,
+    ClientFactory,
+    api_key,
+    check_connection,
+    client_for,
+    save_api_key,
+)
 from bikefit.clips import clip_usage_bytes, format_size, prune_clips
-from bikefit.errors import StorageError
+from bikefit.errors import BikefitError, StorageError
 from bikefit.fit_test_page import ask, now
 from bikefit.storage import Storage
 
 
 class SettingsPage(QWidget):
-    """The space stored clips take (NFR-10), and deleting old ones (FR-37)."""
+    """The Claude connection (FR-40, FR-41), the space stored clips take (NFR-10), and
+    deleting old ones (FR-37)."""
 
     def __init__(
         self,
@@ -19,12 +30,25 @@ class SettingsPage(QWidget):
         data_dir: Path,
         confirm: Callable[[QWidget, str], bool] = ask,
         clock: Callable[[], datetime] = now,
+        make_client: ClientFactory = client_for,
     ) -> None:
         super().__init__()
         self._storage = storage
+        self._make_client = make_client
+        self._job: Job | None = None
         self._clips_dir = data_dir / "clips"
         self._confirm = confirm
         self._clock = clock
+        self.api_key = QLineEdit()
+        self.api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.api_key.setPlaceholderText("sk-ant-…")
+        self.save_key_button = QPushButton("Save key")
+        self.key_source = QLabel()
+        self.model_id = QLineEdit(storage.model_id())
+        self.save_model_button = QPushButton("Save model ID")
+        self.test_button = QPushButton("Test connection")
+        self.claude_status = QLabel()
+        self.claude_status.setWordWrap(True)
         self.usage = QLabel()
         self.age_days = QSpinBox()
         self.age_days.setRange(1, 3650)
@@ -35,15 +59,82 @@ class SettingsPage(QWidget):
         self.status.setWordWrap(True)
 
         form = QFormLayout(self)
+        form.addRow("Claude API key", self.api_key)
+        form.addRow(self.save_key_button, self.key_source)
+        form.addRow("Claude model ID", self.model_id)
+        form.addRow(self.save_model_button, self.test_button)
+        form.addRow(self.claude_status)
         form.addRow("Stored clips use", self.usage)
         form.addRow(self.prune_button, self.age_days)
         form.addRow(self.status)
 
         self.prune_button.clicked.connect(self.prune)
+        self.save_key_button.clicked.connect(self.save_key)
+        self.save_model_button.clicked.connect(self.save_model)
+        self.test_button.clicked.connect(self.test_connection)
         self.refresh()
 
     def refresh(self) -> None:
         self.usage.setText(format_size(clip_usage_bytes(self._clips_dir)))
+        self._show_key_source()
+
+    def save_key(self) -> None:
+        try:
+            save_api_key(self.api_key.text())
+        except BikefitError as err:
+            self.claude_status.setText(f"Key not saved: {err}.")
+            return
+        self.api_key.clear()  # the key lives in the Keychain, not in the window
+        self.claude_status.setText("Key saved to the Keychain.")
+        self._show_key_source()
+
+    def save_model(self) -> None:
+        try:
+            self._storage.set_model_id(self.model_id.text())
+        except StorageError as err:
+            self.claude_status.setText(f"Model ID not saved: {err}.")
+            return
+        self.model_id.setText(self._storage.model_id())
+        self.claude_status.setText(f"Claude calls will use {self._storage.model_id()}.")
+
+    def test_connection(self) -> None:
+        model, clock, make_client = self._storage.model_id(), self._clock, self._make_client
+        job = Job()
+        job.succeeded.connect(self._connected)
+        job.failed.connect(self._not_connected)
+        self._job = job  # keep it alive until it reports back
+        self.test_button.setEnabled(False)
+        self.claude_status.setText(f"Testing {model}…")
+        job.start(lambda progress: check_connection(model, clock, make_client))
+
+    def _connected(self, result: object) -> None:
+        call = cast(ClaudeCall, result)
+        self._job = None
+        self.test_button.setEnabled(True)
+        try:
+            self._storage.add_claude_call(call)
+        except StorageError as err:
+            self.claude_status.setText(f"Connected, but {err}.")
+            return
+        self.claude_status.setText(
+            f"Connected: {call.model} answered, using {call.input_tokens} input and "
+            f"{call.output_tokens} output tokens."
+        )
+
+    def _not_connected(self, message: str) -> None:
+        self._job = None
+        self.test_button.setEnabled(True)
+        self.claude_status.setText(f"Connection failed: {message}.")
+
+    def _show_key_source(self) -> None:
+        try:
+            found = api_key()
+        except BikefitError as err:
+            self.key_source.setText(f"Can't tell: {err}.")
+            return
+        self.key_source.setText(
+            "No key yet." if found is None else f"Using the key from {found[1]}."
+        )
 
     def prune(self) -> None:
         days = self.age_days.value()
