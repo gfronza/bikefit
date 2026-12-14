@@ -194,6 +194,11 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   - elbow angle (stroke mean)
   - ankle angle at BDC
   - ankle range (maximum minus minimum over the stroke)
+  - Amended 2026-12-13: ankle range is the maximum minus minimum of the ankle angle after a
+    running median over 40 ms of capture time. Reason: frame-to-frame landmark jitter
+    (median 0.7°, 95th percentile 2.5° at 240 fps on a real clip) inflated the raw range from
+    about 28° to 30.6°, flipping the 20–30° preset verdict; the ranges' sources compare a
+    filtered angle.
 - **FR-18:** The system shall compute the KOPS offset at 3 o'clock, placing the pedal spindle at
   the BB centre plus the crank length horizontally forward.
 - **FR-19:** The system shall ignore landmark samples whose confidence is below a threshold
