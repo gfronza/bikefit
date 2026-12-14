@@ -265,6 +265,12 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   stem length, stem angle and spacer stack, given the bike geometry.
   - FR-31.a: It shall display every component suggestion from Claude together with that computed
     bar position and its distance from the target position.
+    - Amended 2026-12-14: the target comes from Claude's recommendations. When they move the bar,
+      Claude states the bar move it wants from the current position and two or three stem and
+      spacer combinations. Positions are measured from the top of the head tube, with the spacer
+      stack taken to the stem's centreline and the stem angle measured square to the steerer.
+      Without the head tube angle or the test's stem and spacers, positions are marked not
+      computed. Decided by the rider.
 - **FR-32:** The system shall compute, for a new frame's geometry, the saddle height, saddle
   setback, stem and spacer setup that reproduces the rider's current saddle and bar positions
   relative to the BB. It shall show how far the result is from those positions, with Claude's
