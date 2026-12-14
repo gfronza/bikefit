@@ -698,3 +698,6 @@ NFR-5 (scale) is a statement of scope and has no test.
 8. **Illustration style and source.** Simple line drawings of a generic road bike, drawn as part
    of the build, are assumed. Would you rather photograph your own bike for some guides (FR-46
    allows replacing them later), and should gravel-specific drawings exist for flared bars?
+   - Amended 2026-12-14: answered: simple line drawings of a generic bike, drawn as part of the
+     build, are fine; the rider can swap in their own photos later (FR-46). No gravel-specific
+     flared-bar drawings for v1: one generic drawing serves every guide.
