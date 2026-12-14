@@ -1,9 +1,11 @@
 import itertools
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import cv2
 from cv2.typing import MatLike
 
+from bikefit.metrics import KeyFrames, Metric, stroke_metrics
 from bikefit.strokes import Stroke, detect_strokes
 from bikefit.tracking import Joint, Pose, Tracker, TrackerInfo
 from bikefit.video import Clip, iter_frames
@@ -24,12 +26,23 @@ class SampleFrame:
 
 
 @dataclass(frozen=True, slots=True)
+class KeyFrame:
+    label: str
+    timestamp_s: float
+    jpeg: bytes
+
+
+@dataclass(frozen=True, slots=True)
 class Analysis:
     tracker: TrackerInfo
     poses: tuple[Pose | None, ...]
     """One entry per frame, aligned with `Clip.timestamps_s`."""
     samples: tuple[SampleFrame, ...]
     strokes: tuple[Stroke, ...]
+    stroke_metrics: tuple[Mapping[Metric, float], ...]
+    """One entry per stroke."""
+    key_frames: tuple[KeyFrame, ...]
+    """BDC, TDC and 3 o'clock of the middle stroke, skeleton drawn."""
 
     @property
     def tracked_frames(self) -> int:
@@ -37,7 +50,7 @@ class Analysis:
 
 
 def analyze(clip: Clip, tracker: Tracker) -> Analysis:
-    """Track the rider in every frame, split pedal strokes, and keep skeleton sample frames."""
+    """Track the rider, split pedal strokes, measure each, and keep skeleton frames."""
     last = clip.frame_count - 1
     sample_at = {round(i * last / (SAMPLE_COUNT - 1)) for i in range(SAMPLE_COUNT)}
     poses: list[Pose | None] = []
@@ -49,12 +62,31 @@ def analyze(clip: Clip, tracker: Tracker) -> Analysis:
         poses.append(pose)
         if index in sample_at:
             samples.append(SampleFrame(timestamp_s, _sample_jpeg(frame, pose, clip)))
+    strokes = detect_strokes(clip.timestamps_s, poses)
+    measured = [stroke_metrics(clip.timestamps_s, poses, stroke) for stroke in strokes]
+    middle = measured[len(measured) // 2][1] if measured else None
     return Analysis(
         tracker=tracker.info,
         poses=tuple(poses),
         samples=tuple(samples),
-        strokes=detect_strokes(clip.timestamps_s, poses),
+        strokes=strokes,
+        stroke_metrics=tuple(metrics for metrics, _ in measured),
+        key_frames=() if middle is None else _key_frames(clip, poses, middle),
     )
+
+
+def _key_frames(
+    clip: Clip, poses: Sequence[Pose | None], frames: KeyFrames
+) -> tuple[KeyFrame, ...]:
+    labelled = (("BDC", frames.bdc), ("TDC", frames.tdc), ("3 o'clock", frames.three_oclock))
+    wanted = {index for _, index in labelled}
+    jpegs: dict[int, bytes] = {}
+    for index, frame in enumerate(iter_frames(clip)):
+        if index in wanted:
+            jpegs[index] = _sample_jpeg(frame, poses[index], clip)
+            if len(jpegs) == len(wanted):
+                break
+    return tuple(KeyFrame(label, clip.timestamps_s[i], jpegs[i]) for label, i in labelled)
 
 
 def _sample_jpeg(frame: MatLike, pose: Pose | None, clip: Clip) -> bytes:

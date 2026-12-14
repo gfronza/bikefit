@@ -29,17 +29,22 @@ class FixedPoseTracker:
 
 
 class CirclingAnkleTracker:
-    """Ankle turns once every 0.5 s of capture time, with the hip up and behind it."""
+    """Ankle turns once every 0.5 s of capture time, with the hip up and behind it and the
+    hands ahead (image left)."""
 
     info = INFO
 
-    def track(self, frame: MatLike, timestamp_s: float) -> Pose | None:
+    @staticmethod
+    def ankle(timestamp_s: float) -> tuple[float, float]:
         angle = 2 * math.pi * timestamp_s / 0.5
+        return 80 + 25 * math.sin(angle), 60 + 25 * math.cos(angle)
+
+    def track(self, frame: MatLike, timestamp_s: float) -> Pose | None:
         joints = dict.fromkeys(Joint, Landmark(x=40.0, y=0.0, visibility=1.0))
+        joints[Joint.WRIST] = Landmark(x=0.0, y=20.0, visibility=1.0)
         joints[Joint.KNEE] = Landmark(x=60.0, y=40.0, visibility=1.0)
-        joints[Joint.ANKLE] = Landmark(
-            x=80 + 25 * math.sin(angle), y=60 + 25 * math.cos(angle), visibility=1.0
-        )
+        x, y = self.ankle(timestamp_s)
+        joints[Joint.ANKLE] = Landmark(x=x, y=y, visibility=1.0)
         return joints
 
 
@@ -72,6 +77,25 @@ def test_splits_strokes_by_capture_time_not_frame_number(clip_240: Clip) -> None
     # dropped, so timing by frame number would read 160 rpm.
     assert len(analysis.strokes) == 3
     assert median_cadence_rpm(analysis.strokes) == pytest.approx(120, abs=1)
+
+
+def test_measures_every_stroke_and_shows_the_middle_ones_key_positions(clip_240: Clip) -> None:
+    analysis = analyze(clip_240, CirclingAnkleTracker())
+
+    assert len(analysis.stroke_metrics) == 3
+    bdc, tdc, three = analysis.key_frames
+    assert [bdc.label, tdc.label, three.label] == ["BDC", "TDC", "3 o'clock"]
+    # The hip sits 33.7° of crank behind straight down, so BDC is 0.094 turn into each
+    # 0.5 s turn; TDC half a turn later; 3 o'clock (ankle farthest left) at 0.75 turn.
+    # Within one frame gap: up to 3 ticks of 1/2400 s at 240 fps with drops.
+    assert bdc.timestamp_s == analysis.strokes[1].start_s
+    for frame, turn in ((bdc, 1 + 0.0936), (tdc, 1.5936), (three, 1.75)):
+        assert frame.timestamp_s == pytest.approx(turn * 0.5, abs=3 / 240), frame.label
+        image = cv2.imdecode(np.frombuffer(frame.jpeg, np.uint8), cv2.IMREAD_COLOR)
+        assert image is not None
+        x, y = CirclingAnkleTracker.ankle(frame.timestamp_s)
+        blue, green, red = (int(c) for c in image[round(y), round(x)])
+        assert green > 200 and blue < 80 and red < 80, f"no skeleton at the {frame.label} ankle"
 
 
 def test_keeps_six_evenly_spaced_samples_including_first_and_last(clip_240: Clip) -> None:
