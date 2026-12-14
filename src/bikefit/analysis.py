@@ -67,7 +67,10 @@ class Analysis:
 
 
 def analyze(
-    clip: Clip, tracker: Tracker, progress: Callable[[int, int], None] | None = None
+    clip: Clip,
+    tracker: Tracker,
+    progress: Callable[[int, int], None] | None = None,
+    road_tilt_deg: float = 0.0,
 ) -> Analysis:
     """Track the rider, split pedal strokes, measure each, and keep skeleton frames.
 
@@ -90,7 +93,9 @@ def analyze(
     usable: list[MeasuredStroke] = []
     key_frames: list[KeyFrames] = []
     for stroke in strokes:
-        if (measured := stroke_metrics(clip.timestamps_s, poses, stroke)) is not None:
+        if (
+            measured := stroke_metrics(clip.timestamps_s, poses, stroke, road_tilt_deg)
+        ) is not None:
             usable.append(MeasuredStroke(stroke, measured[0]))
             key_frames.append(measured[1])
     middle = key_frames[len(key_frames) // 2] if key_frames else None

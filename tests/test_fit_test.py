@@ -1,4 +1,5 @@
 import dataclasses
+import math
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import Any
 import pytest
 from test_analysis import FIXTURES, INFO, CirclingAnkleTracker
 
+from bikefit.analysis import analyze
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import Calibration, Point
 from bikefit.errors import SetupError, StorageError
@@ -78,6 +80,36 @@ def test_analyzes_a_clip_against_the_bikes_preset(tmp_path: Path) -> None:
     assert "Cadence 120 rpm is more than 5 rpm off your 90 rpm target" in record.report_html
     assert "Test power 200 W is more than 5 W off your standard 180 W" in record.report_html
     assert seen == [(n, clip.frame_count) for n in range(1, clip.frame_count + 1)]
+
+
+def test_measures_torso_against_the_calibrated_axle_line(tmp_path: Path) -> None:  # FR-10
+    install_presets(tmp_path)
+    clip = read_clip(FIXTURES / "hevc_240fps_dropped.mov")
+    # The front axle 10° higher than the rear in the image.
+    tilted = Calibration(
+        {
+            **CALIBRATION.points,
+            Point.FRONT_AXLE: (100 * math.cos(0.1745), 50 - 100 * math.sin(0.1745)),
+        },
+        wheelbase_mm=1067,
+        frame_s=1.0,
+    )
+    level = analyze(clip, CirclingAnkleTracker()).usable[0].metrics[Metric.TORSO]
+
+    record = analyze_for_test(
+        clip,
+        BIKE,
+        Setup(test_power_w=180),
+        tilted,
+        None,
+        None,
+        tmp_path,
+        track_with=lambda side: nullcontext(CirclingAnkleTracker()),
+        now=lambda: NOW,
+    )
+
+    assert tilted.tilt_deg == pytest.approx(10.0, abs=0.01)
+    assert record.metrics[Metric.TORSO].median == pytest.approx(level - tilted.tilt_deg)
 
 
 def test_a_clip_without_usable_strokes_has_no_metrics(tmp_path: Path) -> None:

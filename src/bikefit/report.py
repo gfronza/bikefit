@@ -3,8 +3,9 @@ from collections.abc import Sequence
 from html import escape
 
 from bikefit.analysis import MIN_USABLE_STROKES, Analysis
-from bikefit.calibration import Calibration
+from bikefit.calibration import BikeMeasurements, Calibration
 from bikefit.comparison import (
+    MEASURED_FIELDS,
     SETUP_FIELDS,
     PreviousTest,
     multiple_changes_warning,
@@ -46,6 +47,7 @@ def render_report(
         "Quality score": "none" if quality is None else f"{quality:.0f}%",
         "Median cadence": "no usable strokes" if cadence is None else f"{cadence:.0f} rpm",
         "Calibration": _calibration_summary(calibration),
+        **_measurement_rows(calibration),
         "Targets": "none (choose a preset)"
         if preset is None
         else escape(f"{preset.name}: {preset.description}"),
@@ -64,9 +66,11 @@ def render_report(
         flags.append(calibration.level_warning)
     flags.extend(extra_flags)
     flag = "\n".join(f'<p class="flag">{escape(text)}</p>' for text in flags)
-    metrics = _metrics_table(analysis, preset)
+    metrics = _metrics_table(analysis, preset, calibration is not None)
     comparison = (
-        "" if setup is None or previous is None else _comparison_section(analysis, setup, previous)
+        ""
+        if setup is None or previous is None or calibration is None
+        else _comparison_section(analysis, setup, calibration.measurements, previous)
     )
     key_figures = "\n".join(
         _figure(f"{frame.label}, {frame.timestamp_s:.2f} s", frame.jpeg)
@@ -110,23 +114,39 @@ img {{ width: 100%; }}
 """
 
 
-def _comparison_section(analysis: Analysis, setup: Setup, previous: PreviousTest) -> str:
+def _comparison_section(
+    analysis: Analysis, setup: Setup, measured: BikeMeasurements, previous: PreviousTest
+) -> str:
     warnings = [
         warning
         for warning in (
             power_mismatch_warning(previous.setup, setup),
-            multiple_changes_warning(previous.setup, setup),
+            multiple_changes_warning(previous.setup, setup, previous.measurements, measured),
         )
         if warning is not None
     ]
-    setup_rows = "\n".join(
+    measured_rows = [
         _row(
             label,
-            _setup_value(getattr(previous.setup, name), unit),
-            _setup_value(getattr(setup, name), unit),
-            _setup_change(getattr(previous.setup, name), getattr(setup, name), unit),
+            f"{round(getattr(previous.measurements, name))} mm",
+            f"{round(getattr(measured, name))} mm",
+            # From the values as shown, so the change matches the numbers beside it.
+            f"{round(getattr(measured, name)) - round(getattr(previous.measurements, name)):+d} mm",
         )
-        for name, (label, unit) in SETUP_FIELDS.items()
+        for name, label in MEASURED_FIELDS.items()
+    ]
+    setup_rows = (
+        "\n".join(measured_rows)
+        + "\n"
+        + "\n".join(
+            _row(
+                label,
+                _setup_value(getattr(previous.setup, name), unit),
+                _setup_value(getattr(setup, name), unit),
+                _setup_change(getattr(previous.setup, name), getattr(setup, name), unit),
+            )
+            for name, (label, unit) in SETUP_FIELDS.items()
+        )
     )
     medians = (
         {m: s.median for m, s in summarize([u.metrics for u in analysis.usable]).items()}
@@ -183,7 +203,7 @@ def _angle_change(before: Summary | None, after: float | None) -> str:
     return f"{round(after, 1) - round(before.median, 1):+.1f}°"
 
 
-def _metrics_table(analysis: Analysis, preset: Preset | None) -> str:
+def _metrics_table(analysis: Analysis, preset: Preset | None, calibrated: bool) -> str:
     if not analysis.usable:
         return "<p>No usable pedal strokes.</p>"
     rows = "\n".join(
@@ -196,7 +216,8 @@ def _metrics_table(analysis: Analysis, preset: Preset | None) -> str:
         f"<table><tr><th>Metric</th><th>Median</th><th>IQR</th>{target_headers}</tr>\n"
         f"{rows}\n</table>\n"
         f"<p>Over {len(analysis.usable)} usable strokes. "
-        f"{escape(Metric.TORSO.value)} is against the image horizontal until calibration.</p>"
+        f"{escape(Metric.TORSO.value)} is against "
+        + ("the axle line.</p>" if calibrated else "the image horizontal until calibration.</p>")
     )
 
 
@@ -216,6 +237,16 @@ def _figure(caption: str, jpeg: bytes) -> str:
         f'src="data:image/jpeg;base64,{base64.b64encode(jpeg).decode()}">'
         f"<figcaption>{escape(caption)}</figcaption></figure>"
     )
+
+
+def _measurement_rows(calibration: Calibration | None) -> dict[str, str]:
+    """FR-10, to the whole mm: clicks are good to 5 mm (NFR-4)."""
+    if calibration is None:
+        return {}
+    measured = calibration.measurements
+    return {
+        label: f"{round(getattr(measured, name))} mm" for name, label in MEASURED_FIELDS.items()
+    }
 
 
 def _calibration_summary(calibration: Calibration | None) -> str:

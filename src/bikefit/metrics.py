@@ -46,7 +46,10 @@ METRIC_JOINTS = frozenset(Joint) - {Joint.HEEL}
 
 
 def stroke_metrics(
-    timestamps_s: Sequence[float], poses: Sequence[Pose | None], stroke: Stroke
+    timestamps_s: Sequence[float],
+    poses: Sequence[Pose | None],
+    stroke: Stroke,
+    road_tilt_deg: float = 0.0,
 ) -> tuple[dict[Metric, float], KeyFrames] | None:
     """FR-17 metrics for one stroke, or None when FR-19 drops it.
 
@@ -54,7 +57,8 @@ def stroke_metrics(
     10% of its frames, when the foot is unsure at BDC, or when anything is unsure within
     the BDC search window around either boundary: BDC may then lie in the gap, cutting the
     stroke short. Each metric uses only frames where its own joints are confident.
-    Uncalibrated, "horizontal" is the image's x axis.
+    Torso is against road horizontal, `road_tilt_deg` from image horizontal (positive when
+    the front axle is higher); uncalibrated, that's 0 and "horizontal" is the image's x axis.
     """
     in_stroke = [i for i, t in enumerate(timestamps_s) if stroke.start_s <= t < stroke.end_s]
     for joint in METRIC_JOINTS:
@@ -98,7 +102,8 @@ def stroke_metrics(
         Metric.HIP_TDC: min(interior(Joint.SHOULDER, Joint.HIP, Joint.KNEE)),
         Metric.TORSO: statistics.fmean(
             _torso(pose, forward) for pose in frames_with(Joint.SHOULDER, Joint.HIP)
-        ),
+        )
+        - road_tilt_deg,
         Metric.SHOULDER: statistics.fmean(interior(Joint.HIP, Joint.SHOULDER, Joint.ELBOW)),
         Metric.ELBOW: statistics.fmean(interior(Joint.SHOULDER, Joint.ELBOW, Joint.WRIST)),
         Metric.ANKLE_BDC: _interior(pose_at[bdc], Joint.KNEE, Joint.ANKLE, Joint.FOOT),

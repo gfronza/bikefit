@@ -212,9 +212,12 @@ class FitTestPage(QWidget):
             self.status.setText(f"Not calibrated: {err}.")
             return
         warning = self._calibration.level_warning
+        measured = self._calibration.measurements
         self.calibration_label.setText(
-            f"Calibrated at {frame_s:.2f} s: {self._calibration.mm_per_px:.3f} mm/px."
-            + ("" if warning is None else f" {warning}")
+            f"Calibrated at {frame_s:.2f} s: {self._calibration.mm_per_px:.3f} mm/px. "
+            f"Saddle height {round(measured.saddle_height_mm)} mm, setback "
+            f"{round(measured.setback_mm)} mm, reach {round(measured.reach_mm)} mm, drop "
+            f"{round(measured.drop_mm)} mm." + ("" if warning is None else f" {warning}")
         )
         self.status.clear()
         self._update_buttons()
@@ -269,7 +272,10 @@ class FitTestPage(QWidget):
             return None
         test_id = max(tests)
         metrics = self._storage.latest_analysis(test_id).metrics
-        return PreviousTest(tests[test_id].created_at, tests[test_id].setup, metrics)
+        previous = tests[test_id]
+        return PreviousTest(
+            previous.created_at, previous.setup, previous.calibration.measurements, metrics
+        )
 
     def view_report(self) -> None:
         item = self.tests.currentItem()

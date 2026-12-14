@@ -2,6 +2,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
+from bikefit.calibration import BikeMeasurements
 from bikefit.metrics import Metric, Summary
 from bikefit.setup_snapshot import Setup
 
@@ -19,6 +20,15 @@ SETUP_FIELDS = {
 # notes describe a test rather than change it.
 POSITION_FIELDS = tuple(name for name in SETUP_FIELDS if name not in ("test_power_w", "notes"))
 MAX_POWER_DIFFERENCE_W = 5
+# Measured from calibration clicks (FR-10), shown to the whole mm.
+MEASURED_FIELDS = {
+    "saddle_height_mm": "Saddle height",
+    "setback_mm": "Saddle setback",
+    "reach_mm": "Saddle-to-bar reach",
+    "drop_mm": "Saddle-to-bar drop",
+}
+# Clicks are good to 5 mm (NFR-4), so a smaller move may be click noise, not a change.
+MEASURED_CHANGE_MM = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,19 +37,36 @@ class PreviousTest:
 
     created_at: datetime
     setup: Setup
+    measurements: BikeMeasurements
     metrics: Mapping[Metric, Summary]
 
 
-def changed_position_fields(before: Setup, after: Setup) -> list[str]:
-    return [name for name in POSITION_FIELDS if getattr(before, name) != getattr(after, name)]
+def changed_position_fields(
+    before: Setup, after: Setup, measured_before: BikeMeasurements, measured_after: BikeMeasurements
+) -> list[str]:
+    """Labels of the fields that moved the rider, measured ones first."""
+    measured = [
+        label
+        for name, label in MEASURED_FIELDS.items()
+        if abs(round(getattr(measured_after, name)) - round(getattr(measured_before, name)))
+        > MEASURED_CHANGE_MM
+    ]
+    typed = [
+        SETUP_FIELDS[name][0]
+        for name in POSITION_FIELDS
+        if getattr(before, name) != getattr(after, name)
+    ]
+    return measured + typed
 
 
-def multiple_changes_warning(before: Setup, after: Setup) -> str | None:
+def multiple_changes_warning(
+    before: Setup, after: Setup, measured_before: BikeMeasurements, measured_after: BikeMeasurements
+) -> str | None:
     """FR-27: with two changes at once, neither one's effect can be told apart."""
-    changed = changed_position_fields(before, after)
+    changed = changed_position_fields(before, after, measured_before, measured_after)
     if len(changed) < 2:
         return None
-    labels = ", ".join(SETUP_FIELDS[name][0].lower() for name in changed)
+    labels = ", ".join(label.lower() for label in changed)
     return (
         f"{len(changed)} setup fields changed since the previous test ({labels}); "
         "their effects can't be told apart."

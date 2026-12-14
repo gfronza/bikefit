@@ -65,7 +65,9 @@ def _analyze(clip_path: Path, side: Side, preset_name: str | None) -> int:
     calibration = load_calibration(saved) if saved.exists() else None
     preset = None if preset_name is None else load_preset(DATA_DIR / "presets", preset_name)
     with MediaPipeTracker(side) as tracker:
-        analysis = analyze(clip, tracker)
+        analysis = analyze(
+            clip, tracker, road_tilt_deg=0.0 if calibration is None else calibration.tilt_deg
+        )
     report_path = clip_path.with_suffix(".html")
     report_path.write_text(render_report(clip, analysis, calibration, preset), encoding="utf-8")
     print(report_path)

@@ -25,6 +25,20 @@ type Pixel = tuple[float, float]
 
 
 @dataclass(frozen=True, slots=True)
+class BikeMeasurements:
+    """FR-10, in mm against road horizontal (the axle line), as the glossary defines them."""
+
+    saddle_height_mm: float
+    """Straight line from BB centre to the saddle top (OQ-6)."""
+    setback_mm: float
+    """Positive when the saddle nose is behind the BB."""
+    reach_mm: float
+    """Saddle nose to bar, along road horizontal."""
+    drop_mm: float
+    """Positive when the bar is below the saddle nose."""
+
+
+@dataclass(frozen=True, slots=True)
 class Calibration:
     points: Mapping[Point, Pixel]
     """Clicked positions in pixels of the decoded frame."""
@@ -61,6 +75,31 @@ class Calibration:
             self.points[Point.FRONT_AXLE],
         )
         return math.degrees(math.atan2(rear_y - front_y, abs(front_x - rear_x)))
+
+    @property
+    def measurements(self) -> BikeMeasurements:
+        rear, front = self.points[Point.REAR_AXLE], self.points[Point.FRONT_AXLE]
+        # Unit vectors along road horizontal towards the front wheel, and road vertical
+        # pointing up the image (image y grows downwards).
+        forward = (
+            (front[0] - rear[0]) / self.axle_distance_px,
+            (front[1] - rear[1]) / self.axle_distance_px,
+        )
+        up = (forward[1], -forward[0])
+        if up[1] > 0:
+            up = (-up[0], -up[1])
+
+        def along(axis: Pixel, start: Point, end: Point) -> float:
+            (x0, y0), (x1, y1) = self.points[start], self.points[end]
+            return ((x1 - x0) * axis[0] + (y1 - y0) * axis[1]) * self.mm_per_px
+
+        return BikeMeasurements(
+            saddle_height_mm=math.dist(self.points[Point.BB], self.points[Point.SADDLE_TOP])
+            * self.mm_per_px,
+            setback_mm=-along(forward, Point.BB, Point.SADDLE_NOSE),
+            reach_mm=along(forward, Point.SADDLE_NOSE, Point.BAR),
+            drop_mm=-along(up, Point.SADDLE_NOSE, Point.BAR),
+        )
 
     @property
     def level_warning(self) -> str | None:

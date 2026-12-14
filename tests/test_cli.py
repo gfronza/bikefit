@@ -2,12 +2,14 @@ import math
 import re
 import shutil
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
 from cv2.typing import MatLike
+from test_analysis import CirclingAnkleTracker
 
-from bikefit.calibration import Pixel, Point, load_calibration
+from bikefit.calibration import Calibration, Pixel, Point, load_calibration, save_calibration
 from bikefit.cli import main
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -179,3 +181,29 @@ def test_analyze_rejects_an_unknown_preset_before_tracking(
     assert main(["analyze", str(clip), "--side", "left", "--preset", "race"]) == 1
     assert "no preset named 'race'" in capsys.readouterr().err
     assert not (tmp_path / "ride.html").exists()
+
+
+def torso_median(html: str) -> float:
+    found = re.search(r"<td>Torso angle \(stroke mean\)</td><td>(-?[\d.]+)°", html)
+    assert found is not None, "no torso row"
+    return float(found[1])
+
+
+def test_analyze_measures_torso_against_the_saved_axle_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:  # FR-10
+    clip = copy_fixture("hevc_240fps_dropped.mov", tmp_path / "ride.mov")
+    monkeypatch.setattr(
+        "bikefit.cli.MediaPipeTracker", lambda side: nullcontext(CirclingAnkleTracker())
+    )
+    assert main(["analyze", str(clip), "--side", "left"]) == 0
+    level = torso_median((tmp_path / "ride.html").read_text(encoding="utf-8"))
+    save_calibration(
+        Calibration(CLICKED, wheelbase_mm=1000, frame_s=0.0), tmp_path / "ride.calibration.json"
+    )
+
+    assert main(["analyze", str(clip), "--side", "left"]) == 0
+
+    assert torso_median((tmp_path / "ride.html").read_text(encoding="utf-8")) == pytest.approx(
+        level - 2.0, abs=0.11
+    )

@@ -3,6 +3,7 @@ from collections.abc import Mapping, Sequence
 
 import pytest
 
+from bikefit.calibration import Calibration, Point
 from bikefit.metrics import (
     KeyFrames,
     Metric,
@@ -295,3 +296,47 @@ def test_summarizes_each_metric_as_median_and_interquartile_range() -> None:
     summary = summarize(per_stroke)
 
     assert summary[Metric.KNEE_BDC] == Summary(median=3.0, iqr=2.0)
+
+
+def turned(pose: Pose, degrees: float) -> Pose:
+    """The pose turned anticlockwise on screen about the hip."""
+    angle = math.radians(degrees)
+    cx, cy = HIP
+    return {
+        joint: Landmark(
+            cx + (p.x - cx) * math.cos(angle) + (p.y - cy) * math.sin(angle),
+            cy - (p.x - cx) * math.sin(angle) + (p.y - cy) * math.cos(angle),
+            p.visibility,
+        )
+        for joint, p in pose.items()
+    }
+
+
+@pytest.mark.parametrize("degrees", [2.0, -2.0])
+def test_torso_follows_the_axle_line_not_the_image(
+    frames: tuple[Pose, ...], degrees: float
+) -> None:  # AC-8.a
+    level, _ = measure(TIMESTAMPS, frames)
+    # The axle line through the hip, turned with the scene; the front wheel is where the
+    # rider faces.
+    forward = 1.0 if frames[0][Joint.WRIST].x > HIP[0] else -1.0
+    rear, front = (HIP[0] - 400 * forward, HIP[1]), (HIP[0] + 400 * forward, HIP[1])
+    axles = turned(
+        {
+            Joint.HEEL: Landmark(*rear, 1.0),
+            Joint.FOOT: Landmark(*front, 1.0),
+        },
+        degrees,
+    )
+    points = dict.fromkeys(Point, (0.0, 0.0)) | {
+        Point.REAR_AXLE: (axles[Joint.HEEL].x, axles[Joint.HEEL].y),
+        Point.FRONT_AXLE: (axles[Joint.FOOT].x, axles[Joint.FOOT].y),
+    }
+    tilt = Calibration(points, wheelbase_mm=1000, frame_s=0.0).tilt_deg
+
+    tilted = stroke_metrics(TIMESTAMPS, [turned(pose, degrees) for pose in frames], STROKE, tilt)
+
+    assert abs(tilt) == pytest.approx(2.0)
+    assert tilted is not None
+    assert tilted[0][Metric.TORSO] == pytest.approx(level[Metric.TORSO], abs=0.5)
+    assert tilted[0][Metric.TORSO] != pytest.approx(level[Metric.TORSO] + tilt, abs=0.5)

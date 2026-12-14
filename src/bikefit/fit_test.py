@@ -67,7 +67,7 @@ def analyze_for_test(
     profile as they are now, compared with the bike's previous test if there is one."""
     preset = load_preset(presets_dir, bike.preset)
     with track_with(bike.side) as tracker:
-        analysis = analyze(clip, tracker, progress)
+        analysis = analyze(clip, tracker, progress, calibration.tilt_deg)
     per_stroke = [measured.metrics for measured in analysis.usable]
     cadence = median_cadence_rpm([measured.stroke for measured in analysis.usable])
     flags = () if profile is None else profile_flags(cadence, setup.test_power_w, profile)

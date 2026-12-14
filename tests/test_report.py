@@ -128,6 +128,30 @@ def test_report_without_calibration_says_how_to_add_one() -> None:
 
     assert "<dt>Calibration</dt><dd>none (run bikefit calibrate)</dd>" in html
     assert 'class="flag"' not in html
+    assert "Saddle height" not in html
+    assert "Torso angle (stroke mean) is against the image horizontal until calibration." in html
+
+
+def test_report_shows_the_bike_measurements_and_torso_against_the_axle_line() -> None:
+    clip = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
+    # 1 mm per pixel; saddle top 700 above the BB, nose 20 behind it, bar 500 ahead and 85 below.
+    points = {
+        Point.REAR_AXLE: (100.0, 1500.0),
+        Point.FRONT_AXLE: (1100.0, 1500.0),
+        Point.BB: (520.0, 1520.0),
+        Point.SADDLE_TOP: (520.0, 820.0),
+        Point.SADDLE_NOSE: (500.0, 815.0),
+        Point.BAR: (1000.0, 900.0),
+    }
+    calibration = Calibration(points=points, wheelbase_mm=1000.0, frame_s=0.0)
+
+    html = render_report(clip, strokes_analysis(detected=20, usable=20), calibration, None)
+
+    assert "<dt>Saddle height</dt><dd>700 mm</dd>" in html  # FR-10
+    assert "<dt>Saddle setback</dt><dd>20 mm</dd>" in html
+    assert "<dt>Saddle-to-bar reach</dt><dd>500 mm</dd>" in html
+    assert "<dt>Saddle-to-bar drop</dt><dd>85 mm</dd>" in html
+    assert "Torso angle (stroke mean) is against the axle line." in html
 
 
 def test_report_classifies_each_median_against_the_preset() -> None:

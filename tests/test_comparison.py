@@ -6,6 +6,7 @@ import pytest
 from test_report import strokes_analysis
 
 from bikefit.analysis import MeasuredStroke
+from bikefit.calibration import Calibration, Point
 from bikefit.comparison import PreviousTest, multiple_changes_warning, power_mismatch_warning
 from bikefit.metrics import Metric, Summary
 from bikefit.report import render_report
@@ -16,6 +17,24 @@ BEFORE = Setup(
     test_power_w=180, stem_length_mm=100, stem_angle_deg=-6, spacer_stack_mm=20, saddle_model="Argo"
 )
 CLIP = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
+# Level, facing right, 1 mm per pixel: saddle top 700 mm straight above the BB, nose 20 mm
+# behind it, bar 500 mm ahead of the nose and 85 mm below it.
+POINTS = {
+    Point.REAR_AXLE: (100.0, 1500.0),
+    Point.FRONT_AXLE: (1100.0, 1500.0),
+    Point.BB: (520.0, 1520.0),
+    Point.SADDLE_TOP: (520.0, 820.0),
+    Point.SADDLE_NOSE: (500.0, 815.0),
+    Point.BAR: (1000.0, 900.0),
+}
+CALIBRATION = Calibration(POINTS, wheelbase_mm=1000, frame_s=1.0)
+MEASURED = CALIBRATION.measurements
+
+
+def raised(points: dict[Point, tuple[float, float]], mm: float) -> Calibration:
+    """The saddle `mm` higher."""
+    x, y = points[Point.SADDLE_TOP]
+    return Calibration({**points, Point.SADDLE_TOP: (x, y - mm)}, wheelbase_mm=1000, frame_s=1.0)
 
 
 @pytest.mark.parametrize(
@@ -35,13 +54,26 @@ def test_warns_when_more_than_one_setup_field_changed(
 ) -> None:  # AC-27
     after = dataclasses.replace(BEFORE, **changes)  # type: ignore[arg-type]  # parametrized
 
-    assert (multiple_changes_warning(BEFORE, after) is not None) == warned
+    assert (multiple_changes_warning(BEFORE, after, MEASURED, MEASURED) is not None) == warned
+
+
+@pytest.mark.parametrize(("mm", "counted"), [(5.0, False), (5.4, False), (6.0, True), (-6.0, True)])
+def test_a_measured_field_counts_as_changed_beyond_click_precision(
+    mm: float, counted: bool
+) -> None:  # FR-27, NFR-4
+    after = dataclasses.replace(BEFORE, stem_length_mm=110.0)
+
+    warning = multiple_changes_warning(BEFORE, after, MEASURED, raised(POINTS, mm).measurements)
+
+    assert (warning is not None) == counted
+    if counted:
+        assert "(saddle height, stem length)" in (warning or "")
 
 
 def test_the_multiple_change_warning_names_the_fields() -> None:
     after = dataclasses.replace(BEFORE, stem_length_mm=110.0, spacer_stack_mm=10.0)
 
-    assert multiple_changes_warning(BEFORE, after) == (
+    assert multiple_changes_warning(BEFORE, after, MEASURED, MEASURED) == (
         "2 setup fields changed since the previous test (stem length, spacer stack); "
         "their effects can't be told apart."
     )
@@ -60,6 +92,7 @@ def test_the_report_compares_setup_and_every_metric_with_the_previous_test() -> 
     previous = PreviousTest(
         created_at=datetime(2026, 12, 7, 18, 5, tzinfo=UTC),
         setup=BEFORE,
+        measurements=MEASURED,
         metrics={m: Summary(10.0, 1.0) for m in Metric if m is not Metric.ANKLE_RANGE},
     )
     after = dataclasses.replace(
@@ -68,11 +101,18 @@ def test_the_report_compares_setup_and_every_metric_with_the_previous_test() -> 
     # Every metric's median is 9.5 over strokes 0-19.
 
     html = render_report(
-        CLIP, strokes_analysis(detected=20, usable=20), None, None, setup=after, previous=previous
+        CLIP,
+        strokes_analysis(detected=20, usable=20),
+        raised(POINTS, 6),
+        None,
+        setup=after,
+        previous=previous,
     )
 
     assert "<h2>Since the previous test</h2>" in html
     assert "<p>Previous test: 2026-12-07 18:05.</p>" in html
+    assert "<td>Saddle height</td><td>700 mm</td><td>706 mm</td><td>+6 mm</td>" in html
+    assert "<td>Saddle setback</td><td>20 mm</td><td>20 mm</td><td>+0 mm</td>" in html
     assert "<td>Stem length</td><td>100 mm</td><td>106 mm</td><td>+6 mm</td>" in html
     assert "<td>Stem angle</td><td>-6 °</td><td>6 °</td><td>+12 °</td>" in html
     assert "<td>Spacer stack</td><td>20 mm</td><td>20 mm</td><td>no change</td>" in html
@@ -88,24 +128,49 @@ def test_the_report_compares_setup_and_every_metric_with_the_previous_test() -> 
             assert row in html, metric
     assert "<td>Ankle range</td><td>no usable strokes</td><td>9.5°</td><td></td>" in html
     assert "Test power differs from the previous test (180 W, now 200 W)" in html
-    assert "2 setup fields changed since the previous test (stem length, stem angle)" in html
+    assert (
+        "3 setup fields changed since the previous test (saddle height, stem length, stem angle)"
+        in html
+    )
 
 
 def test_the_comparison_change_matches_the_medians_shown() -> None:
     previous = PreviousTest(
-        datetime(2026, 12, 7, tzinfo=UTC), BEFORE, {Metric.KNEE_BDC: Summary(9.44, 0.0)}
+        datetime(2026, 12, 7, tzinfo=UTC), BEFORE, MEASURED, {Metric.KNEE_BDC: Summary(9.44, 0.0)}
     )
     analysis = strokes_analysis(detected=1, usable=1)
     measured = MeasuredStroke(analysis.usable[0].stroke, dict.fromkeys(Metric, 9.46))
     analysis = dataclasses.replace(analysis, usable=(measured,))
 
-    html = render_report(CLIP, analysis, None, None, setup=BEFORE, previous=previous)
+    html = render_report(CLIP, analysis, CALIBRATION, None, setup=BEFORE, previous=previous)
 
     # 9.44 shows as 9.4 and 9.46 as 9.5: the change reads +0.1, not +0.0 from 0.02.
     assert "<td>Knee angle at BDC</td><td>9.4°</td><td>9.5°</td><td>+0.1°</td>" in html
 
 
 def test_a_first_test_has_no_comparison() -> None:
-    html = render_report(CLIP, strokes_analysis(detected=20, usable=20), None, None, setup=BEFORE)
+    html = render_report(
+        CLIP, strokes_analysis(detected=20, usable=20), CALIBRATION, None, setup=BEFORE
+    )
 
     assert "Since the previous test" not in html
+
+
+def test_a_measured_change_matches_the_values_shown() -> None:
+    previous = PreviousTest(
+        datetime(2026, 12, 7, tzinfo=UTC), BEFORE, raised(POINTS, 0.4).measurements, {}
+    )
+    after = dataclasses.replace(BEFORE, stem_length_mm=110.0)
+
+    html = render_report(
+        CLIP,
+        strokes_analysis(detected=20, usable=20),
+        raised(POINTS, 5.6),
+        None,
+        setup=after,
+        previous=previous,
+    )
+
+    # 700.4 shows as 700 and 705.6 as 706: the change reads +6, as does the FR-27 count.
+    assert "<td>Saddle height</td><td>700 mm</td><td>706 mm</td><td>+6 mm</td>" in html
+    assert "2 setup fields changed since the previous test (saddle height, stem length)" in html

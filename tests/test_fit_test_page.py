@@ -117,7 +117,10 @@ def test_a_test_is_analyzed_saved_and_its_report_viewable(
     shown: list[int] = []
     page.progress.valueChanged.connect(lambda value: shown.append(value) if value > 1 else None)
     assert page.clip_label.text() == "IMG_0001.MOV: 240 fps, 2.0 s, 160 x 90"
-    assert page.calibration_label.text() == "Calibrated at 1.00 s: 13.338 mm/px."
+    assert page.calibration_label.text() == (
+        "Calibrated at 1.00 s: 13.338 mm/px. Saddle height 1067 mm, setback -2134 mm,"
+        " reach 1067 mm, drop 0 mm."
+    )
     page.analyze_button.click()
     wait_idle(page)
 
@@ -498,6 +501,9 @@ def test_a_second_test_is_compared_with_the_first(
 
     page.measurements["stem_length_mm"].setText("90")
     page.measurements["spacer_stack_mm"].setText("10")
+    x, y = CLICKS[Point.SADDLE_TOP]
+    fakes.clicks = {**CLICKS, Point.SADDLE_TOP: (x + 1, y)}  # 13 mm farther from the BB
+    page.calibrate_button.click()
     page.analyze_button.click()
     wait_idle(page)
 
@@ -517,7 +523,12 @@ def test_a_second_test_is_compared_with_the_first(
     )
     assert "<p>Previous test: 2026-12-14 09:30.</p>" in second
     assert "<td>Stem length</td><td>100 mm</td><td>90 mm</td><td>-10 mm</td>" in second
-    assert "2 setup fields changed since the previous test (stem length, spacer stack)" in second
+    # The second test's saddle height comes from its own clicks, the first's from the first.
+    assert "<td>Saddle height</td><td>1067 mm</td><td>1080 mm</td><td>+13 mm</td>" in second
+    assert (
+        "3 setup fields changed since the previous test (saddle height, stem length, spacer stack)"
+        in second
+    )
     # The third test is compared with the second, not the first.
     assert "<td>Stem length</td><td>90 mm</td><td>90 mm</td><td>no change</td>" in third
     assert "<td>Spacer stack</td><td>10 mm</td><td>5 mm</td><td>-5 mm</td>" in third

@@ -119,3 +119,69 @@ def test_loading_a_saved_file_with_points_missing_names_them(tmp_path: Path) -> 
 
     with pytest.raises(CalibrationError, match="missing points: BB centre"):
         load_calibration(path)
+
+
+# Level, facing right, 1067 mm over 1000 px: saddle top 40 px behind and 700 px above the BB,
+# nose 20 px behind the BB, bar 500 px ahead of the nose and 85 px below it.
+BIKE_POINTS = {
+    Point.REAR_AXLE: (100.0, 1500.0),
+    Point.FRONT_AXLE: (1100.0, 1500.0),
+    Point.BB: (520.0, 1520.0),
+    Point.SADDLE_TOP: (480.0, 820.0),
+    Point.SADDLE_NOSE: (500.0, 815.0),
+    Point.BAR: (1000.0, 900.0),
+}
+
+
+def rotated(points: dict[Point, Pixel], degrees: float) -> dict[Point, Pixel]:
+    """The scene turned anticlockwise on screen about (600, 1200)."""
+    angle = math.radians(degrees)
+    cx, cy = 600.0, 1200.0
+    return {
+        point: (
+            cx + (x - cx) * math.cos(angle) + (y - cy) * math.sin(angle),
+            cy - (x - cx) * math.sin(angle) + (y - cy) * math.cos(angle),
+        )
+        for point, (x, y) in points.items()
+    }
+
+
+def mirrored(points: dict[Point, Pixel]) -> dict[Point, Pixel]:
+    return {point: (2000.0 - x, y) for point, (x, y) in points.items()}
+
+
+@pytest.mark.parametrize("facing", ["right", "left"])
+def test_measures_the_bike_from_the_clicks(facing: str) -> None:  # AC-9
+    points = BIKE_POINTS if facing == "right" else mirrored(BIKE_POINTS)
+
+    measured = Calibration(points, wheelbase_mm=1067, frame_s=1.0).measurements
+
+    scale = 1.067
+    assert measured.saddle_height_mm == pytest.approx(math.hypot(40, 700) * scale, abs=0.5)
+    assert measured.setback_mm == pytest.approx(20 * scale, abs=0.5)
+    assert measured.reach_mm == pytest.approx(500 * scale, abs=0.5)
+    assert measured.drop_mm == pytest.approx(85 * scale, abs=0.5)
+
+
+def test_a_saddle_ahead_of_the_bb_and_a_bar_above_it_read_negative() -> None:
+    points = {**BIKE_POINTS, Point.SADDLE_NOSE: (540.0, 815.0), Point.BAR: (1000.0, 780.0)}
+
+    measured = Calibration(points, wheelbase_mm=1000, frame_s=1.0).measurements
+
+    assert measured.setback_mm == pytest.approx(-20)
+    assert measured.drop_mm == pytest.approx(-35)
+
+
+@pytest.mark.parametrize("facing", ["right", "left"])
+@pytest.mark.parametrize("degrees", [2.0, -2.0])
+def test_measurements_follow_the_axle_line_not_the_image(facing: str, degrees: float) -> None:
+    points = BIKE_POINTS if facing == "right" else mirrored(BIKE_POINTS)
+    level = Calibration(points, wheelbase_mm=1067, frame_s=1.0)
+
+    tilted = Calibration(rotated(points, degrees), wheelbase_mm=1067, frame_s=1.0)  # AC-8.a
+
+    assert abs(tilted.tilt_deg) == pytest.approx(2.0)
+    for name in ("saddle_height_mm", "setback_mm", "reach_mm", "drop_mm"):
+        assert getattr(tilted.measurements, name) == pytest.approx(
+            getattr(level.measurements, name), abs=0.5
+        ), name
