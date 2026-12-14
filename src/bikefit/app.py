@@ -25,6 +25,7 @@ from bikefit.bike import GEOMETRY_LABELS, Bike, Geometry
 from bikefit.errors import BikefitError
 from bikefit.fit_test_page import FitTestPage
 from bikefit.forms import parse_number
+from bikefit.guide_widgets import Confirm, ask, confirm_typical, with_help
 from bikefit.presets import install_presets
 from bikefit.profile import Discipline, Profile
 from bikefit.settings_page import SettingsPage
@@ -43,9 +44,10 @@ def _spin_box(suffix: str, maximum: int) -> QSpinBox:
 class ProfilePage(QWidget):
     """Edits the rider profile (FR-1) and saves it to storage."""
 
-    def __init__(self, storage: Storage) -> None:
+    def __init__(self, storage: Storage, confirm: Confirm = ask) -> None:
         super().__init__()
         self._storage = storage
+        self._confirm = confirm
         self.height_mm = _spin_box("mm", 3000)
         self.inseam_mm = _spin_box("mm", 2000)
         self.target_cadence_rpm = _spin_box("rpm", 200)
@@ -58,10 +60,10 @@ class ProfilePage(QWidget):
         self.save_button = QPushButton("Save profile")
         self.status = QLabel()
         form = QFormLayout(self)
-        form.addRow("Height", self.height_mm)
-        form.addRow("Inseam", self.inseam_mm)
+        form.addRow("Height", with_help(self.height_mm, "height_mm"))
+        form.addRow("Inseam", with_help(self.inseam_mm, "inseam_mm"))
         form.addRow("Target cadence", self.target_cadence_rpm)
-        form.addRow("Standard test power", self.test_power_w)
+        form.addRow("Standard test power", with_help(self.test_power_w, "test_power_w"))
         form.addRow("Discipline", self.discipline)
         form.addRow("Flexibility notes", self.flexibility_notes)
         form.addRow("Injury notes", self.injury_notes)
@@ -81,6 +83,14 @@ class ProfilePage(QWidget):
                 flexibility_notes=self.flexibility_notes.toPlainText(),
                 injury_notes=self.injury_notes.toPlainText(),
             )
+            typed = {
+                "height_mm": profile.height_mm,
+                "inseam_mm": profile.inseam_mm,
+                "test_power_w": profile.test_power_w,
+            }
+            if not confirm_typical(self, {k: v or None for k, v in typed.items()}, self._confirm):
+                self.status.setText("Not saved: check the values outside their typical range.")
+                return
             self._storage.save_profile(profile)
         except BikefitError as err:
             self.status.setText(f"Not saved: {err}.")

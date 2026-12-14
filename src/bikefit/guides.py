@@ -1,0 +1,150 @@
+"""Guides for the measurements the rider takes by hand (FR-42) and their typical ranges (FR-45)."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+ILLUSTRATIONS = Path(__file__).parent / "illustrations"
+
+
+@dataclass(frozen=True, slots=True)
+class Guide:
+    title: str
+    illustration: str
+    """The bundled SVG's name in ILLUSTRATIONS, without the extension."""
+    instructions: str
+    unit: str
+    low: float
+    high: float
+
+    @property
+    def picture(self) -> Path:
+        return ILLUSTRATIONS / f"{self.illustration}.svg"
+
+    @property
+    def typical(self) -> str:
+        return f"{self.low:g} to {self._in_unit(self.high)}"
+
+    def warning(self, value: float) -> str | None:
+        """Why the value looks mistyped, or None when it's in the typical range."""
+        if self.low <= value <= self.high:
+            return None
+        return f"{self.title} {self._in_unit(value)} is outside the typical {self.typical}"
+
+    def _in_unit(self, value: float) -> str:
+        return f"{value:g}°" if self.unit == "°" else f"{value:g} {self.unit}"
+
+
+# Keyed by the field names the profile, setup snapshot and calibration use.
+GUIDES = {
+    "height_mm": Guide(
+        "Height",
+        "height",
+        "Stand barefoot with your heels, back and head against a wall. Lay a book flat on your "
+        "head, square to the wall, and mark where its underside touches. Measure from the floor "
+        "to the mark.",
+        "mm",
+        1400,
+        2100,
+    ),
+    "inseam_mm": Guide(
+        "Inseam",
+        "inseam",
+        "Stand barefoot against a wall with your feet about 15 cm apart. Pull a book up between "
+        "your legs, spine up, as firmly as a saddle would press. Keep it level and mark where "
+        "its top meets the wall. Measure from the floor to the mark, and take the average of "
+        "three tries.",
+        "mm",
+        600,
+        1000,
+    ),
+    "test_power_w": Guide(
+        "Power",
+        "power",
+        "The power the trainer holds in ERG mode during the test. Pick a steady endurance "
+        "effort you could keep for an hour, and use the same power for every test so they "
+        "compare: a harder effort changes how you sit and pedal.",
+        "W",
+        50,
+        500,
+    ),
+    "stem_length_mm": Guide(
+        "Stem length",
+        "stem_length",
+        "Most stems have their length printed on them, often on the side or under the "
+        "faceplate. If not, measure from the centre of the steerer to the centre of the "
+        "handlebar, along the stem.",
+        "mm",
+        60,
+        150,
+    ),
+    "stem_angle_deg": Guide(
+        "Stem angle",
+        "stem_angle",
+        "The angle printed on the stem, measured from a line square to the steerer. A stem "
+        "that points down when fitted the usual way round is negative, for example -6°. If "
+        "it's flipped to point up, use the positive value.",
+        "°",
+        -17,
+        35,
+    ),
+    "spacer_stack_mm": Guide(
+        "Spacer stack",
+        "spacer_stack",
+        "Measure along the steerer from the top of the head tube (the headset cap included) to "
+        "the middle of the stem clamp. That's the spacers below the stem plus half the clamp's "
+        "height, about 20 mm with no spacers.",
+        "mm",
+        15,
+        80,
+    ),
+    "crank_length_mm": Guide(
+        "Crank length",
+        "crank_length",
+        "Read the length printed on the inside of the crank arm, near the pedal hole, "
+        "for example 172.5. It's measured from the centre of the bottom bracket axle to the "
+        "centre of the pedal hole.",
+        "mm",
+        150,
+        180,
+    ),
+    "wheelbase_mm": Guide(
+        "Wheelbase",
+        "wheelbase",
+        "Take it from your bike's geometry table for your frame size. To measure it, stand the "
+        "bike upright with the front wheel straight and measure from the centre of the rear "
+        "axle to the centre of the front axle, on both sides, and take the average.",
+        "mm",
+        950,
+        1250,
+    ),
+    "camera_distance_mm": Guide(
+        "Camera distance",
+        "camera_distance",
+        "Measure along the floor from the iPhone's lens straight across to the bike's centre "
+        "line, the line through the middle of both tyres. Keep the camera square to the bike "
+        "while you measure.",
+        "mm",
+        2000,
+        5000,
+    ),
+    "tape_saddle_height_mm": Guide(
+        "Saddle height (tape)",
+        "tape_check",
+        "With a tape measure, measure in a straight line from the centre of the bottom "
+        "bracket to the top of the saddle, along the seat tube. This checks the height "
+        "the calibration clicks found.",
+        "mm",
+        550,
+        900,
+    ),
+    "tape_setback_mm": Guide(
+        "Setback (tape)",
+        "tape_check",
+        "Hang a plumb line (a string with a weight) from the saddle nose. Measure level from "
+        "the line to the centre of the bottom bracket. This checks the setback the "
+        "calibration clicks found.",
+        "mm",
+        0,
+        120,
+    ),
+}

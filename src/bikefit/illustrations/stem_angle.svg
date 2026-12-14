@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="800" height="600" font-family="Helvetica, Arial, sans-serif">
+<rect width="400" height="300" fill="white"/>
+<line x1="130.0" y1="180.0" x2="151.9" y2="251.7" stroke="#222" stroke-width="30" stroke-linecap="butt"/>
+<path d="M117.6,183.8 L142.4,176.2 L136.6,157.1 L111.7,164.7 Z" stroke="#222" stroke-width="2.5" fill="#e6e6e6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="118.3" y1="141.7" x2="278.3" y2="141.7" stroke="#222" stroke-width="20" stroke-linecap="round"/>
+<path d="M108.9,165.6 L97.2,127.3 L127.8,117.9 L139.5,156.2 Z" stroke="#222" stroke-width="3" fill="white" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="278.3" cy="141.7" r="18" stroke="#222" stroke-width="4" fill="white"/>
+<line x1="105.1" y1="98.7" x2="153.4" y2="256.5" stroke="#9aa0a6" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="5 4"/>
+<line x1="118.3" y1="141.7" x2="319.1" y2="80.3" stroke="#d9480f" stroke-width="2" stroke-linecap="round" stroke-dasharray="6 4"/>
+<path d="M223.5,109.6 A110,110 0 0 1 228.3,141.7" stroke="#d9480f" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="319.1" y="68.3" font-size="12" fill="#d9480f" text-anchor="middle">square to the steerer</text>
+<text x="218.3" y="96.7" font-size="14" fill="#d9480f" text-anchor="end">stem angle</text>
+<line x1="220.3" y1="101.7" x2="226.3" y2="121.7" stroke="#d9480f" stroke-width="1.5" stroke-linecap="round"/>
+<text x="200.0" y="290.0" font-size="13" fill="#9aa0a6" text-anchor="middle">as printed on the stem; negative points below the square line</text>
+</svg>

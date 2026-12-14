@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="800" height="600" font-family="Helvetica, Arial, sans-serif">
+<rect width="400" height="300" fill="white"/>
+<path d="M120,60 L280,60 Q295,60 295,75 L295,205 Q295,220 280,220 L120,220 Q105,220 105,205 L105,75 Q105,60 120,60 Z" stroke="#222" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="200.0" y="102.0" font-size="22" fill="#d9480f" text-anchor="middle">ERG</text>
+<text x="200.0" y="165.0" font-size="50" fill="#222" text-anchor="middle">180 W</text>
+<text x="200.0" y="200.0" font-size="14" fill="#9aa0a6" text-anchor="middle">target power</text>
+<text x="200.0" y="290.0" font-size="13" fill="#9aa0a6" text-anchor="middle">set the trainer to ERG at this power</text>
+</svg>

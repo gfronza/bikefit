@@ -16,7 +16,8 @@ from bikefit.claude import (
 )
 from bikefit.clips import clip_usage_bytes, format_size, prune_clips
 from bikefit.errors import BikefitError, StorageError
-from bikefit.fit_test_page import ask, now
+from bikefit.fit_test_page import now
+from bikefit.guide_widgets import ask
 from bikefit.storage import Storage
 
 

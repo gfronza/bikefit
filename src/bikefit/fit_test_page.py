@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -46,6 +45,7 @@ from bikefit.fit_test import (
 )
 from bikefit.forms import parse_number
 from bikefit.frame_fit import TradeOffs, explain_fit, fit_onto, render_frame_fit
+from bikefit.guide_widgets import Confirm, ask, confirm_typical, with_help
 from bikefit.live_view import CameraFactory, LiveView
 from bikefit.mediapipe_tracker import MediaPipeTracker
 from bikefit.presets import Preset, load_preset
@@ -75,11 +75,6 @@ def choose_clip(parent: QWidget) -> Path | None:
     return Path(path) if path else None
 
 
-def ask(parent: QWidget, question: str) -> bool:
-    answer = QMessageBox.question(parent, "BikeFit", question)
-    return answer == QMessageBox.StandardButton.Yes
-
-
 def now() -> datetime:
     return datetime.now().astimezone()
 
@@ -99,7 +94,7 @@ class FitTestPage(QWidget):
         track_with: TrackerFactory = MediaPipeTracker,
         clock: Callable[[], datetime] = now,
         open_url: Callable[[QUrl], object] = QDesktopServices.openUrl,
-        confirm: Callable[[QWidget, str], bool] = ask,
+        confirm: Confirm = ask,
         make_client: ClientFactory = client_for,
         make_camera: CameraFactory = ContinuityCamera,
     ) -> None:
@@ -165,13 +160,13 @@ class FitTestPage(QWidget):
         form.addRow("Bike", self.bike)
         form.addRow(self.live_button)
         form.addRow(self.import_button, self.clip_label)
-        form.addRow("Test power", self.test_power_w)
+        form.addRow("Test power", with_help(self.test_power_w, "test_power_w"))
         for name, box in self.measurements.items():
             label = MEASUREMENTS[name]
-            form.addRow(f"{label[0].upper()}{label[1:]}", box)
+            form.addRow(f"{label[0].upper()}{label[1:]}", with_help(box, name))
         form.addRow("Saddle model", self.saddle_model)
         form.addRow("Notes", self.notes)
-        form.addRow("Wheelbase (mm)", self.wheelbase_mm)
+        form.addRow("Wheelbase (mm)", with_help(self.wheelbase_mm, "wheelbase_mm"))
         form.addRow("Calibration frame at", self.frame_s)
         form.addRow(self.calibrate_button, self.calibration_label)
         form.addRow(self.analyze_button, self.progress)
@@ -242,6 +237,9 @@ class FitTestPage(QWidget):
             wheelbase_mm = parse_number(self.wheelbase_mm.text(), "wheelbase")
             if wheelbase_mm is None:
                 raise FormError("type the wheelbase from the bike's geometry")
+            if not confirm_typical(self, {"wheelbase_mm": wheelbase_mm}, self._confirm):
+                self.status.setText("Not calibrated: check the wheelbase.")
+                return
             frame_s, frame = frame_at(self._clip, self.frame_s.value())
             if (points := self._click(frame)) is None:
                 self.status.setText("Calibration closed before saving; nothing changed.")
@@ -269,6 +267,11 @@ class FitTestPage(QWidget):
             setup = self._setup()
         except BikefitError as err:
             self.status.setText(f"Not analyzed: {err}.")
+            return
+        typed = {name: getattr(setup, name) for name in MEASUREMENTS}
+        typed["test_power_w"] = setup.test_power_w or None  # 0 is "not set"
+        if not confirm_typical(self, typed, self._confirm):
+            self.status.setText("Not analyzed: check the values outside their typical range.")
             return
         bike = self._storage.load_bikes()[bike_id]
         profile = self._storage.load_profile()

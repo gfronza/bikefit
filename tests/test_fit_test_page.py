@@ -14,7 +14,7 @@ import httpx2
 import pytest
 from cv2.typing import MatLike
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtWidgets import QApplication, QTabWidget
+from PySide6.QtWidgets import QApplication, QTabWidget, QToolButton
 from test_analysis import FIXTURES, INFO, CirclingAnkleTracker
 from test_claude import unreachable
 from test_clips import stored
@@ -30,7 +30,9 @@ from bikefit.claude import ClaudeCall, save_api_key
 from bikefit.clips import clip_usage_bytes, delete_clip
 from bikefit.errors import StorageError
 from bikefit.fit_test import FitTest
-from bikefit.fit_test_page import FitTestPage
+from bikefit.fit_test_page import MEASUREMENTS, FitTestPage
+from bikefit.guide_widgets import GuideDialog
+from bikefit.guides import GUIDES
 from bikefit.live_view import LiveView
 from bikefit.metrics import Metric, Summary
 from bikefit.presets import install_presets
@@ -245,6 +247,83 @@ def test_an_incomplete_setup_is_refused_before_analyzing(
     assert page.status.text() == "Not analyzed: spacer stack must be a number, not '15 mm'."
     assert page.import_button.isEnabled()
     assert storage.load_tests(bike_id) == {}
+
+
+def test_a_setup_value_outside_its_range_is_kept_only_when_confirmed(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # AC-48
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(180)
+    page.measurements["stem_length_mm"].setText("100")
+    imported_and_calibrated(page)
+    assert fakes.asked == []  # 100 mm and 1067 mm are typical
+
+    page.measurements["stem_length_mm"].setText("300")
+    fakes.answer = False
+    page.analyze_button.click()
+
+    assert fakes.asked == [
+        "Stem length 300 mm is outside the typical 60 to 150 mm.\n\nKeep these values?"
+    ]
+    assert page.status.text() == "Not analyzed: check the values outside their typical range."
+    assert storage.load_tests(bike_id) == {}
+    fakes.answer = True
+    page.analyze_button.click()
+    wait_idle(page)
+    ((_, test),) = storage.load_tests(bike_id).items()
+    assert test.setup.stem_length_mm == 300
+
+
+def test_the_test_power_is_checked_against_its_range(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(1800)  # 180 W with an extra zero
+    imported_and_calibrated(page)
+    fakes.answer = False
+
+    page.analyze_button.click()
+
+    assert fakes.asked == ["Power 1800 W is outside the typical 50 to 500 W.\n\nKeep these values?"]
+
+
+def test_a_wheelbase_outside_its_range_is_confirmed_before_clicking(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.import_button.click()
+    wait_idle(page)
+    page.wheelbase_mm.setText("106.7")  # cm typed as mm
+    fakes.answer = False
+
+    page.calibrate_button.click()
+
+    assert fakes.asked == [
+        "Wheelbase 106.7 mm is outside the typical 950 to 1250 mm.\n\nKeep these values?"
+    ]
+    assert page.status.text() == "Not calibrated: check the wheelbase."
+    assert fakes.clicked_frames == []
+
+
+def test_the_setup_fields_open_their_guides(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-42
+    page = page_for(storage, data_dir, fakes)
+    buttons = {
+        b.objectName().removeprefix("help:"): b
+        for b in page.findChildren(QToolButton)
+        if b.objectName().startswith("help:")
+    }
+    assert set(buttons) == {"test_power_w", "wheelbase_mm", *MEASUREMENTS}
+
+    buttons["spacer_stack_mm"].click()
+
+    (dialog,) = [w for w in QApplication.topLevelWidgets() if isinstance(w, GuideDialog)]
+    assert dialog.instructions.text() == GUIDES["spacer_stack_mm"].instructions
+    dialog.close()
 
 
 def test_analysis_waits_for_a_clip_and_a_calibration(
