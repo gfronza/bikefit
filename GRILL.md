@@ -35,6 +35,9 @@ interface so stickers can come back as another tracker.
 
 **Which pose model?** MediaPipe Pose: the light model for live view, the heavy model for capture
 analysis.
+Amended 2026-12-14: the heavy model serves live view too. On the iPhone feed it showed 60 fps
+at 70 ms median and 94 ms worst from capture to overlay (NFR-1 asks 24 fps and 200 ms), so the
+light model's speed isn't needed, and one model keeps live angles consistent with the analysis.
 It has 33 landmarks including heel and toe, so ankle angle works (Apple Vision has no foot
 points). It installs with pip and runs well on Apple Silicon. RTMPose stays as a possible swap.
 
