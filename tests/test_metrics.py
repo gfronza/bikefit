@@ -230,6 +230,8 @@ def test_unsure_samples_in_a_kept_stroke_do_not_count(frame: int, joint: Joint) 
     measured = long_stroke({frame: unsure(LONG_FRAMES[frame], joint)})
 
     assert measured is not None
+    # The 31 ms turn doesn't survive 40 ms ankle smoothing; ankle range has its own tests.
+    del measured[0][Metric.ANKLE_RANGE], clean[0][Metric.ANKLE_RANGE]
     assert measured[0] == pytest.approx(clean[0])
     assert measured[1] == clean[1]
 
@@ -244,6 +246,47 @@ def test_an_unsure_ankle_beside_the_hip_is_not_tdc() -> None:
 
     assert measured is not None
     assert measured[1] == clean[1]
+
+
+# The ankle swinging 100-120° once over the long stroke, everything else still: as slow as a
+# real pedal stroke, unlike the four-frame turn.
+SWING = tuple(
+    rider(thigh_deg=-70, knee_deg=150, ankle_deg=110 + 10 * math.sin(2 * math.pi * k / 100))
+    for k in range(-30, 131)
+)
+
+
+def swing_ankle_range(changed: Mapping[int, Pose]) -> float:
+    frames = [changed.get(i, pose) for i, pose in enumerate(SWING)]
+    measured = stroke_metrics(LONG_TIMESTAMPS, frames, LONG_STROKE)
+    assert measured is not None, "stroke dropped"
+    return measured[0][Metric.ANKLE_RANGE]
+
+
+def test_ankle_range_follows_a_real_swing() -> None:
+    assert swing_ankle_range({}) == pytest.approx(20.0, abs=0.1)
+
+
+def test_ankle_range_ignores_a_jump_shorter_than_the_smoothing() -> None:
+    jump = rider(thigh_deg=-70, knee_deg=150, ankle_deg=150)
+    lasting_16_ms = {at(50): jump, at(51): jump}
+
+    assert swing_ankle_range(lasting_16_ms) == pytest.approx(20.0, abs=0.1)
+
+
+def test_ankle_range_keeps_a_dip_lasting_longer_than_the_smoothing() -> None:
+    dip = rider(thigh_deg=-70, knee_deg=150, ankle_deg=90)
+    lasting_60_ms = {at(k): dip for k in range(50, 58)}
+
+    assert swing_ankle_range(lasting_60_ms) == pytest.approx(30.0, abs=0.1)
+
+
+@pytest.mark.parametrize("joint", [Joint.KNEE, Joint.ANKLE, Joint.FOOT])
+def test_ankle_range_leaves_out_unsure_samples(joint: Joint) -> None:
+    # Three in a row: enough to outvote the smoothing if they were counted.
+    wild = {at(k): unsure(SWING[at(k)], joint) for k in range(50, 53)}
+
+    assert swing_ankle_range(wild) == pytest.approx(20.0, abs=0.1)
 
 
 def test_summarizes_each_metric_as_median_and_interquartile_range() -> None:

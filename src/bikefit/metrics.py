@@ -1,3 +1,4 @@
+import bisect
 import math
 import statistics
 from collections.abc import Iterable, Mapping, Sequence
@@ -10,6 +11,8 @@ from bikefit.strokes import BDC_SEARCH_TURNS, STROKE_JOINTS, Stroke
 from bikefit.tracking import Joint, Pose
 
 MAX_IGNORED_SHARE = 0.10
+# Landmark jitter would otherwise widen the ankle range (FR-17 amendment).
+ANKLE_SMOOTHING_S = 0.040
 
 
 class Metric(StrEnum):
@@ -81,7 +84,14 @@ def stroke_metrics(
         (i for i in in_stroke if _confident(poses, i, Joint.ANKLE)),
         key=lambda i: forward * pose_at[i][Joint.ANKLE].x,
     )
-    ankle = interior(Joint.KNEE, Joint.ANKLE, Joint.FOOT)
+    ankle_frames = [
+        i for i in in_stroke if _confident(poses, i, Joint.KNEE, Joint.ANKLE, Joint.FOOT)
+    ]
+    ankle = _running_median(
+        [timestamps_s[i] for i in ankle_frames],
+        [_interior(pose_at[i], Joint.KNEE, Joint.ANKLE, Joint.FOOT) for i in ankle_frames],
+        ANKLE_SMOOTHING_S,
+    )
     metrics = {
         Metric.KNEE_BDC: _interior(pose_at[bdc], Joint.HIP, Joint.KNEE, Joint.ANKLE),
         Metric.KNEE_TDC: _interior(pose_at[tdc], Joint.HIP, Joint.KNEE, Joint.ANKLE),
@@ -108,6 +118,17 @@ def summarize(per_stroke: Sequence[Mapping[Metric, float]]) -> dict[Metric, Summ
 def _forward(poses: Iterable[Pose]) -> float:
     """+1 if the rider faces image right, -1 if left: the hands are ahead of the hip."""
     return 1.0 if statistics.median(p[Joint.WRIST].x - p[Joint.HIP].x for p in poses) > 0 else -1.0
+
+
+def _running_median(times_s: list[float], values: list[float], window_s: float) -> list[float]:
+    """Each value replaced by the median of those within half a window of it in time."""
+    half = window_s / 2
+    return [
+        statistics.median(
+            values[bisect.bisect_left(times_s, t - half) : bisect.bisect_right(times_s, t + half)]
+        )
+        for t in times_s
+    ]
 
 
 def _boundaries_are_certain(
