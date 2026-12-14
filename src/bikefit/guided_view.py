@@ -30,6 +30,12 @@ class GuidedCapture:
     recorded: Recorded
 
 
+TICK_S = 1.0
+# The camera's clock ends a recording; if its frames stop coming, this many seconds past the
+# end the window gives up instead of telling the rider to keep pedalling for good.
+GRACE_S = 5
+
+
 def minutes(seconds: int) -> str:
     return f"{seconds // 60}:{seconds % 60:02d}"
 
@@ -63,6 +69,7 @@ class GuidedTest(LiveView):
         self._still_s = 0.0
         self._recording_from_s = 0.0
         self._left_s = 0
+        self._gave_up = False
         self.step = QLabel()
         self.step.setWordWrap(True)
         self.action = QPushButton()
@@ -71,7 +78,7 @@ class GuidedTest(LiveView):
         layout.insertWidget(0, self.step)
         layout.addWidget(self.action)
         self._countdown = QTimer(self)
-        self._countdown.setInterval(1000)
+        self._countdown.setInterval(round(TICK_S * 1000))
         self._countdown.timeout.connect(self._tick)
         self._next: Callable[[], None] = self._calibrate
         self._on_tick: Callable[[], None] = self._warm_up_tick
@@ -143,8 +150,14 @@ class GuidedTest(LiveView):
             self._capture_ended(err)
             return
         self._show_recording()
-        self._on_tick = self._show_recording
+        self._on_tick = self._recording_tick
         self._countdown.start()
+
+    def _recording_tick(self) -> None:
+        if self._left_s < -GRACE_S:
+            self._fail("no frames came from the iPhone to end the recording")
+            return
+        self._show_recording()
 
     def _show_recording(self) -> None:
         left = max(self._left_s, 0)  # the camera's clock decides the end, not this countdown
@@ -154,6 +167,8 @@ class GuidedTest(LiveView):
     def _fail(self, message: str) -> None:
         self._countdown.stop()
         self.action.setEnabled(False)
+        self._gave_up = True
+        self.step.setText(f"Stopped: {message}. Close this window and start again.")
         super()._fail(message)
 
     @override
@@ -163,6 +178,8 @@ class GuidedTest(LiveView):
 
     def _capture_ended(self, result: object) -> None:
         self._countdown.stop()
+        if self._gave_up:
+            return  # the step already says why; stopping the camera only abandoned the file
         if isinstance(result, CameraError):
             self.step.setText(f"Recording failed: {result}. Close this window and start again.")
             return

@@ -1,3 +1,4 @@
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -7,6 +8,8 @@ import numpy as np
 import pytest
 import Quartz
 
+from bikefit import camera
+from bikefit.camera import ContinuityCamera
 from bikefit.errors import CameraError
 from bikefit.recorder import ClipWriter, Recorded, TimedRecording
 from bikefit.video import read_clip
@@ -14,15 +17,15 @@ from bikefit.video import read_clip
 WIDTH, HEIGHT = 320, 180
 
 
-def sample_buffer(tick: int, shade: int) -> Any:
+def sample_buffer(tick: int, shade: int, width: int = WIDTH, height: int = HEIGHT) -> Any:
     """A BGRA frame of one grey shade, stamped `tick` sixtieths of a second into the host clock."""
     status, pixels = Quartz.CVPixelBufferCreate(
-        None, WIDTH, HEIGHT, Quartz.kCVPixelFormatType_32BGRA, None, None
+        None, width, height, Quartz.kCVPixelFormatType_32BGRA, None, None
     )
     assert status == 0
     Quartz.CVPixelBufferLockBaseAddress(pixels, 0)
     row = Quartz.CVPixelBufferGetBytesPerRow(pixels)
-    memory = Quartz.CVPixelBufferGetBaseAddress(pixels).as_buffer(row * HEIGHT)
+    memory = Quartz.CVPixelBufferGetBaseAddress(pixels).as_buffer(row * height)
     np.frombuffer(memory, dtype=np.uint8)[:] = shade
     Quartz.CVPixelBufferUnlockBaseAddress(pixels, 0)
     status, description = CM.CMVideoFormatDescriptionCreateForImageBuffer(None, pixels, None)
@@ -100,3 +103,54 @@ def test_a_recording_stopped_as_it_ends_reports_once(tmp_path: Path) -> None:
     recording.finish()
 
     assert [str(r) for r in results] == ["the camera stopped before the recording ended"]
+
+
+def camera_frame(tick: int) -> Any:
+    return sample_buffer(tick, 120, camera.WIDTH, camera.HEIGHT)
+
+
+def send(iphone: ContinuityCamera, buffer: Any) -> None:
+    """Deliver a frame the way AVFoundation does; no device is opened."""
+    iphone._delegate.captureOutput_didOutputSampleBuffer_fromConnection_(None, buffer, None)
+
+
+def test_the_camera_records_its_own_frames_and_stops_on_time(tmp_path: Path) -> None:  # AC-13
+    shown: list[float] = []
+    results: list[Recorded | CameraError] = []
+    done = threading.Event()
+    iphone = ContinuityCamera(lambda frame, captured_s: shown.append(captured_s))
+    path = tmp_path / "guided.mov"
+
+    def finished(result: Recorded | CameraError) -> None:
+        results.append(result)
+        done.set()
+
+    iphone.record(path, 0.5, finished)
+    for tick in range(40):
+        send(iphone, camera_frame(tick))
+        time.sleep(1 / 60)
+
+    assert done.wait(10)
+    assert results == [Recorded(path, frames=30, dropped=0)]
+    assert read_clip(path).frame_count == 30
+    assert len(shown) == 40  # the live view kept its feed while recording
+    iphone.record(tmp_path / "next.mov", 0.5, results.append)  # the camera is free again
+    iphone.stop()
+
+
+def test_stopping_the_camera_mid_recording_reports_once_and_keeps_no_file(
+    tmp_path: Path,
+) -> None:
+    results: list[Recorded | CameraError] = []
+    iphone = ContinuityCamera(lambda frame, captured_s: None)
+    path = tmp_path / "guided.mov"
+    iphone.record(path, 5.0, results.append)
+    send(iphone, camera_frame(0))
+
+    with pytest.raises(CameraError, match="a recording is already running"):
+        iphone.record(tmp_path / "second.mov", 5.0, results.append)
+    iphone.stop()
+
+    assert [str(result) for result in results] == ["the camera stopped before the recording ended"]
+    assert not path.exists()
+    assert not (tmp_path / "second.mov").exists()

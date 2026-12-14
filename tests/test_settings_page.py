@@ -195,7 +195,8 @@ def test_the_guided_test_durations_default_and_survive_a_restart(tmp_path: Path)
         assert page.status.text() == "Guided tests will warm up for 60 s and record for 30 s."
     with Storage(path) as storage:
         assert storage.durations() == Durations(warm_up_s=60, capture_s=30)
-        assert (SettingsPage(storage, tmp_path).warm_up_s.value()) == 60
+        reopened = SettingsPage(storage, tmp_path)
+        assert (reopened.warm_up_s.value(), reopened.capture_s.value()) == (60, 30)
 
 
 @pytest.mark.parametrize(

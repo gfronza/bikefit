@@ -238,7 +238,8 @@ def test_the_meter_measures_rate_and_latency_from_capture() -> None:  # NFR-1
 class FakeCamera:
     """Sends `count` blue frames from its own thread once started, captured `age_s` ago.
 
-    A recording copies `clip` to its path, as if the iPhone had filmed it.
+    A recording copies `clip` to its path `delay_s` later, as if the iPhone had filmed it.
+    Without a clip it fails; `stall` keeps it waiting for frames until the camera stops.
     """
 
     def __init__(
@@ -248,12 +249,19 @@ class FakeCamera:
         fail: str = "",
         age_s: float = 0.0,
         clip: Path | None = None,
+        delay_s: float = 0.0,
+        stall: bool = False,
+        record_fails: str = "",
     ) -> None:
         self._on_frame = on_frame
         self._count = count
         self._fail = fail
         self._age_s = age_s
         self._clip = clip
+        self._delay_s = delay_s
+        self._stall = stall
+        self._record_fails = record_fails
+        self._waiting: RecordingDone | None = None
         self.stopped = threading.Event()
         self.recordings: list[tuple[Path, float]] = []
 
@@ -273,11 +281,20 @@ class FakeCamera:
 
     def stop(self) -> None:
         self.stopped.set()
+        if (waiting := self._waiting) is not None:
+            self._waiting = None
+            waiting(CameraError("the camera stopped before the recording ended"))
 
     def record(self, path: Path, seconds: float, on_done: RecordingDone) -> None:
+        if self._record_fails:
+            raise CameraError(self._record_fails)
         self.recordings.append((path, seconds))
+        if self._stall:
+            self._waiting = on_done
+            return
 
         def film() -> None:
+            time.sleep(self._delay_s)
             if self._clip is None:
                 on_done(CameraError("the encoder failed"))
                 return

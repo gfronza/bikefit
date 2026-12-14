@@ -8,7 +8,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import override
+from typing import Any, override
 
 import httpx2
 import pytest
@@ -22,6 +22,7 @@ from test_live import FakeCamera, wait_for
 from test_recommendations import GOOD, GOOD_ITEMS, MODEL, FakeClaude, record, streamed
 from test_storage import CALIBRATION
 
+from bikefit import guided_view as guided_view_module
 from bikefit.app import MainWindow
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import Pixel, Point
@@ -1324,15 +1325,22 @@ def test_live_view_tracks_the_bikes_filmed_side(
 
 
 def guided_page(
-    storage: Storage, data_dir: Path, fakes: Fakes, cameras: list[FakeCamera], guides: list[object]
+    storage: Storage,
+    data_dir: Path,
+    fakes: Fakes,
+    cameras: list[FakeCamera],
+    guides: list[object],
+    **camera: Any,
 ) -> FitTestPage:
     def make_camera(on_frame: FrameHandler) -> FakeCamera:
-        cameras.append(FakeCamera(on_frame, count=100_000, clip=fakes.clip))
+        settings = {"count": 100_000, "clip": fakes.clip, "delay_s": 0.3} | camera
+        cameras.append(FakeCamera(on_frame, **settings))
         return cameras[-1]
 
     return FitTestPage(
         storage,
         data_dir,
+        choose=fakes.choose,
         click=fakes.click,
         track_with=fakes.track_with,
         clock=lambda: fakes.now,
@@ -1369,6 +1377,8 @@ def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
     assert guides == [page]  # the bike's first test: the setup guide comes before calibrating
     assert page.test_power_w.value() == 180  # FR-13.a: the standard power
     assert not page.guided_button.isEnabled()
+    assert not page.bike.isEnabled()  # the test is saved to the bike it started on
+    assert not page.import_button.isEnabled()
     view = guided_view()
     assert view.step.text().startswith("Step 1 of 3: get off the bike")
     wait_for(view.action.isEnabled)  # once the camera runs
@@ -1376,7 +1386,8 @@ def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
     wait_for(lambda: bool(fakes.clicked_frames))
     (still,) = fakes.clicked_frames
     assert still.shape == (1080, 1920, 3)
-    assert (still[100, 100] == (255, 0, 0)).all()  # the camera's own frame, no overlay on it
+    # The camera's own frame: blue all over, no skeleton or angles drawn on it.
+    assert (still[:, :, 1:] == 0).all() and (still[1:, :, 0] == 255).all()
     assert view.step.text() == (
         "Step 2 of 3: set the trainer to ERG at 180 W, get on and start pedalling, then press"
         " Start warm-up."
@@ -1384,8 +1395,11 @@ def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
     view.action.click()
     warm_up_from = time.monotonic()
     assert view.step.text() == "Warm-up: 0:01 left at 180 W. Recording starts on its own."
+    assert not view.action.isEnabled()
     wait_for(lambda: bool(cameras[0].recordings))
-    assert time.monotonic() - warm_up_from >= 0.9
+    assert 0.9 <= time.monotonic() - warm_up_from < 1.6
+    assert view.step.text() == "Recording: 0:30 left. Keep pedalling at 180 W."
+    assert not view.action.isEnabled()
     ((recording, seconds),) = cameras[0].recordings
     assert (recording.parent, seconds) == (data_dir / "recordings", 30)
     wait_for(lambda: page.status.text().startswith("Saved"))
@@ -1400,7 +1414,13 @@ def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
     assert test.clip_file is not None and fakes.clip is not None
     assert (data_dir / "clips" / test.clip_file).read_bytes() == fakes.clip.read_bytes()
     assert not recording.exists()  # the test keeps its own copy
+    assert len(fakes.clicked_frames) == 1  # one still, one calibration
     wait_for(lambda: page.guided_button.isEnabled())  # the window closed itself
+    assert page.bike.isEnabled()
+    page.analyze_button.click()  # say, after fixing a typo in the setup: reads the kept copy
+    wait_idle(page)
+    assert page.status.text().startswith("Saved")
+    assert len(storage.load_tests(bike_id)) == 2
     page.guided_button.click()
     assert guides == [page]  # not again for a bike with tests
     guided_view().close()
@@ -1494,3 +1514,123 @@ def test_closing_the_calibration_lets_the_rider_try_again(
     assert view.action.text() == "Calibrate"
     assert view.action.isEnabled()
     view.close()
+
+
+def test_a_guided_wheelbase_outside_its_range_is_confirmed_first(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(replace(TERRAVOX, geometry=Geometry(wheelbase_mm=1650)))
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    page = guided_page(storage, data_dir, fakes, [], [])
+    fakes.answer = False
+
+    page.guided_button.click()
+
+    assert fakes.asked == [
+        "Wheelbase 1650 mm is outside the typical 950 to 1250 mm.\n\nKeep these values?"
+    ]
+    assert page.status.text() == "Can't start the guided test: check the wheelbase."
+    assert open_guided_views() == []
+
+
+def started_guided_test(page: FitTestPage, fakes: Fakes) -> GuidedTest:
+    """Through calibration, with the warm-up just started."""
+    page.guided_button.click()
+    view = guided_view()
+    wait_for(view.action.isEnabled)
+    view.action.click()
+    wait_for(lambda: bool(fakes.clicked_frames))
+    view.action.click()
+    return view
+
+
+def test_a_recording_with_no_frames_to_end_it_gives_up(
+    storage: Storage, data_dir: Path, fakes: Fakes, monkeypatch: pytest.MonkeyPatch
+) -> None:  # the iPhone's Wi-Fi drops mid-capture
+    monkeypatch.setattr(guided_view_module, "TICK_S", 0.02)
+    bike_id = storage.add_bike(TERRAVOX)
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    storage.set_durations(Durations(warm_up_s=0, capture_s=10))
+    cameras: list[FakeCamera] = []
+    page = guided_page(storage, data_dir, fakes, cameras, [], stall=True)
+
+    view = started_guided_test(page, fakes)
+
+    wait_for(lambda: view.step.text().startswith("Stopped"))
+    assert view.step.text() == (
+        "Stopped: no frames came from the iPhone to end the recording. Close this window and"
+        " start again."
+    )
+    wait_for(cameras[0].stopped.is_set)
+    assert storage.load_tests(bike_id) == {}
+    view.close()
+
+
+def test_a_recording_that_cant_start_says_why(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(TERRAVOX)
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    storage.set_durations(Durations(warm_up_s=0, capture_s=30))
+    page = guided_page(storage, data_dir, fakes, [], [], record_fails="disk full")
+
+    view = started_guided_test(page, fakes)
+
+    assert view.step.text() == "Recording failed: disk full. Close this window and start again."
+    view.close()
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_tracking_that_fails_during_the_warm_up_records_nothing(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(TERRAVOX)
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    storage.set_durations(Durations(warm_up_s=1, capture_s=30))
+    broken = threading.Event()
+
+    class Breaking(CirclingAnkleTracker):
+        @override
+        def track(self, frame: MatLike, timestamp_s: float) -> Pose | None:
+            if broken.is_set():
+                raise RuntimeError("graph failed")
+            return super().track(frame, timestamp_s)
+
+    fakes.tracker = Breaking()
+    cameras: list[FakeCamera] = []
+    page = guided_page(storage, data_dir, fakes, cameras, [])
+    view = started_guided_test(page, fakes)
+
+    broken.set()
+    wait_for(lambda: view.step.text().startswith("Stopped"))
+    time.sleep(1.5)
+    QApplication.processEvents()
+
+    assert cameras[0].recordings == []
+    assert not view.action.isEnabled()
+    view.close()
+
+
+def test_a_guided_recording_no_test_kept_is_cleared_away(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    bike_id = storage.add_bike(replace(TERRAVOX, preset="missing"))  # the analysis fails
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    storage.set_durations(Durations(warm_up_s=0, capture_s=30))
+    cameras: list[FakeCamera] = []
+    page = guided_page(storage, data_dir, fakes, cameras, [])
+    started_guided_test(page, fakes)
+    wait_for(lambda: bool(cameras[0].recordings))
+    ((recording, _),) = cameras[0].recordings
+    wait_for(lambda: page.status.text().startswith("Failed"))
+
+    assert recording.exists()  # kept while the page can still analyze it again
+    assert storage.load_tests(bike_id) == {}
+    page.import_button.click()  # another clip replaces it
+    wait_idle(page)
+    assert not recording.exists()
+
+    leftover = data_dir / "recordings" / "guided-20261214-080000.mov"
+    leftover.write_bytes(b"from a session that quit mid-analysis")
+    guided_page(storage, data_dir, fakes, [], [])
+    assert not leftover.exists()

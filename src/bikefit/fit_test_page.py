@@ -1,5 +1,6 @@
 import math
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import cast
@@ -135,6 +136,8 @@ class FitTestPage(QWidget):
         # What the page last filled in itself, so a refresh never overwrites the rider's typing.
         self._prefilled_wheelbase = ""
         self._prefilled_power = 0
+        for left in (data_dir / RECORDINGS).glob("*.mov"):  # the app quit before saving them
+            left.unlink()
 
         self.bike = QComboBox()
         self.import_button = QPushButton("Import clip…")
@@ -252,7 +255,7 @@ class FitTestPage(QWidget):
     def import_clip(self) -> None:
         if (path := self._choose(self)) is None:
             return
-        self._clip = None
+        self._forget_clip()
         self._drop_calibration()
         self.clip_label.setText(f"Reading {path.name}…")
         self._run(lambda progress: read_clip(path), self._clip_read)
@@ -341,8 +344,10 @@ class FitTestPage(QWidget):
             self.status.setText(
                 f"Saved: {record.usable_strokes} usable of {record.detected_strokes} strokes."
             )
-            if clip.path.parent == self._data_dir / RECORDINGS:
-                clip.path.unlink()  # the test keeps its own copy among the clips
+            if self._clip is clip and clip.path.parent == self._data_dir / RECORDINGS:
+                # The test keeps its own copy; analyzing again reads that one.
+                self._clip = replace(clip, path=self._data_dir / "clips" / clip_file)
+                clip.path.unlink()
             self._ask_claude(test_id)
 
         self.status.setText("Analyzing…")
@@ -559,7 +564,7 @@ class FitTestPage(QWidget):
 
     def _guided_captured(self, result: object) -> None:
         assert isinstance(result, GuidedCapture)
-        self._clip = None
+        self._forget_clip()
         self._drop_calibration()
         self.status.setText("Reading the recording…")
 
@@ -717,6 +722,12 @@ class FitTestPage(QWidget):
         if not unchanged:  # the calibration's scale came from the old wheelbase (FR-8)
             self._drop_calibration()
 
+    def _forget_clip(self) -> None:
+        """Drop the page's clip; a guided recording no test kept goes with it."""
+        if self._clip is not None and self._clip.path.parent == self._data_dir / RECORDINGS:
+            self._clip.path.unlink(missing_ok=True)
+        self._clip = None
+
     def _drop_calibration(self) -> None:
         self._calibration = None
         self.calibration_label.setText("Not calibrated.")
@@ -788,7 +799,8 @@ class FitTestPage(QWidget):
         return selected[0] if len(selected) == 1 else None
 
     def _update_buttons(self) -> None:
-        idle = self._job is None
+        # A guided test saves to the bike it started on, with this page's clip and calibration.
+        idle = self._job is None and not isinstance(self._live, GuidedTest)
         has_bike = self.bike.currentData() is not None
         self.bike.setEnabled(idle)
         self.import_button.setEnabled(idle)
