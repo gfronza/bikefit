@@ -27,6 +27,7 @@ from bikefit.fit_test_page import FitTestPage
 from bikefit.forms import parse_number
 from bikefit.presets import install_presets
 from bikefit.profile import Discipline, Profile
+from bikefit.settings_page import SettingsPage
 from bikefit.storage import DEFAULT_PATH, Storage
 from bikefit.tracking import Side
 
@@ -210,12 +211,15 @@ class MainWindow(QMainWindow):
         self.profile = ProfilePage(storage)
         self.bikes = BikesPage(storage, data_dir / "presets")
         self.fit_test = FitTestPage(storage, data_dir)
+        self.settings = SettingsPage(storage, data_dir)
         tabs = QTabWidget()
         tabs.addTab(self.profile, "Profile")
         tabs.addTab(self.bikes, "Bikes")
         tabs.addTab(self.fit_test, "Test")
-        # Bikes and the profile may have changed on another tab.
+        tabs.addTab(self.settings, "Settings")
+        # Bikes, the profile, tests and clips may have changed on another tab.
         tabs.currentChanged.connect(self.fit_test.refresh_bikes)
+        tabs.currentChanged.connect(self.settings.refresh)
         self.setCentralWidget(tabs)
 
 

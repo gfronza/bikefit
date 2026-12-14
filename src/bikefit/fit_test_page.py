@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from bikefit.calibration import Calibration, Pixel, Point
 from bikefit.calibration_view import click_points
+from bikefit.clips import delete_clip
 from bikefit.comparison import PreviousTest
 from bikefit.errors import BikefitError, FormError, StorageError
 from bikefit.fit_test import (
@@ -64,8 +66,16 @@ def choose_clip(parent: QWidget) -> Path | None:
     return Path(path) if path else None
 
 
+def ask(parent: QWidget, question: str) -> bool:
+    answer = QMessageBox.question(parent, "BikeFit", question)
+    return answer == QMessageBox.StandardButton.Yes
+
+
 def now() -> datetime:
     return datetime.now().astimezone()
+
+
+_HAS_CLIP_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
 class _Job(QObject):
@@ -102,8 +112,10 @@ class FitTestPage(QWidget):
         track_with: TrackerFactory = MediaPipeTracker,
         clock: Callable[[], datetime] = now,
         open_url: Callable[[QUrl], object] = QDesktopServices.openUrl,
+        confirm: Callable[[QWidget, str], bool] = ask,
     ) -> None:
         super().__init__()
+        self._confirm = confirm
         self._storage = storage
         self._data_dir = data_dir
         self._choose = choose
@@ -142,6 +154,7 @@ class FitTestPage(QWidget):
         self.tests = QListWidget()
         self.report_button = QPushButton("View report")
         self.trends_button = QPushButton("View trends")
+        self.delete_clip_button = QPushButton("Delete clip")
 
         form = QFormLayout()
         form.addRow("Bike", self.bike)
@@ -162,6 +175,7 @@ class FitTestPage(QWidget):
         history.addWidget(self.tests)
         history.addWidget(self.report_button)
         history.addWidget(self.trends_button)
+        history.addWidget(self.delete_clip_button)
         layout = QHBoxLayout(self)
         layout.addLayout(form, stretch=1)
         layout.addLayout(history)
@@ -172,6 +186,7 @@ class FitTestPage(QWidget):
         self.analyze_button.clicked.connect(self.analyze_and_save)
         self.report_button.clicked.connect(self.view_report)
         self.trends_button.clicked.connect(self.view_trends)
+        self.delete_clip_button.clicked.connect(self.delete_clip)
         self.tests.currentItemChanged.connect(self._update_buttons)
         self.wheelbase_mm.textChanged.connect(self._wheelbase_changed)
         self.refresh_bikes()
@@ -190,6 +205,9 @@ class FitTestPage(QWidget):
             self._bike_changed()
         elif chosen is not None:
             self._update_prefill(chosen)
+            # Clips may have been pruned on another tab.
+            item = self.tests.currentItem()
+            self._list_tests(None if item is None else item.data(Qt.ItemDataRole.UserRole))
         self._update_buttons()
 
     def import_clip(self) -> None:
@@ -286,6 +304,21 @@ class FitTestPage(QWidget):
         assert item is not None, "the button needs a test"
         test_id = item.data(Qt.ItemDataRole.UserRole)
         self._open_page(f"test-{test_id}.html", self._storage.latest_analysis(test_id).report_html)
+
+    def delete_clip(self) -> None:
+        item = self.tests.currentItem()
+        assert item is not None, "the button needs a test"
+        test_id = item.data(Qt.ItemDataRole.UserRole)
+        question = f"Delete the clip of {item.text()}? The test and its report are kept."
+        if not self._confirm(self, question):
+            return
+        try:
+            delete_clip(self._storage, self._data_dir / "clips", test_id)
+        except StorageError as err:
+            self.status.setText(f"Couldn't delete the clip: {err}")
+        else:
+            self.status.setText("Clip deleted; the test and its report are kept.")
+        self._list_tests(select=test_id)
 
     def view_trends(self) -> None:
         bike_id = self.bike.currentData()
@@ -389,10 +422,12 @@ class FitTestPage(QWidget):
         bike_id = self.bike.currentData()
         tests = {} if bike_id is None else self._storage.load_tests(bike_id)
         for test_id, test in tests.items():
+            clip = test.clip_name if test.clip_file is not None else f"{test.clip_name} (deleted)"
             item = QListWidgetItem(
-                f"{test.created_at:%Y-%m-%d %H:%M} · {test.clip_name} · {test.setup.test_power_w} W"
+                f"{test.created_at:%Y-%m-%d %H:%M} · {clip} · {test.setup.test_power_w} W"
             )
             item.setData(Qt.ItemDataRole.UserRole, test_id)
+            item.setData(_HAS_CLIP_ROLE, test.clip_file is not None)
             self.tests.addItem(item)
             if test_id == select:
                 self.tests.setCurrentItem(item)
@@ -439,3 +474,7 @@ class FitTestPage(QWidget):
         )
         self.report_button.setEnabled(self.tests.currentItem() is not None)
         self.trends_button.setEnabled(self.tests.count() > 0)
+        item = self.tests.currentItem()
+        self.delete_clip_button.setEnabled(
+            idle and item is not None and bool(item.data(_HAS_CLIP_ROLE))
+        )

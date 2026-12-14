@@ -241,6 +241,29 @@ class Storage:
             )
         return tests
 
+    def tests_with_clips(self) -> dict[int, datetime]:
+        """When each test that still has a stored clip was made, by test id."""
+        with self._db:
+            rows = self._db.execute(
+                "SELECT id, created_at FROM test WHERE clip_file IS NOT NULL ORDER BY id"
+            ).fetchall()
+        return {test_id: datetime.fromisoformat(created_at) for test_id, created_at in rows}
+
+    def forget_clip(self, test_id: int) -> str | None:
+        """Unlink a test from its stored clip and return the clip's file name, if it had one."""
+        try:
+            with self._db:
+                row = self._db.execute(
+                    "SELECT clip_file FROM test WHERE id = ?", (test_id,)
+                ).fetchone()
+                if row is None:
+                    raise StorageError(f"there is no test {test_id}")
+                self._db.execute("UPDATE test SET clip_file = NULL WHERE id = ?", (test_id,))
+        except sqlite3.Error as err:
+            raise StorageError(f"can't update test {test_id}: {err}") from err
+        clip_file: str | None = row[0]
+        return clip_file
+
     def last_setup(self, bike_id: int) -> Setup | None:
         """The setup of the bike's most recent test, to prefill the next one (FR-6)."""
         with self._db:

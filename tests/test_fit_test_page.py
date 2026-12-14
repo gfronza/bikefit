@@ -12,10 +12,12 @@ from cv2.typing import MatLike
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QApplication, QTabWidget
 from test_analysis import FIXTURES, INFO, CirclingAnkleTracker
+from test_clips import stored
 
 from bikefit.app import MainWindow
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import Pixel, Point
+from bikefit.clips import clip_usage_bytes, delete_clip
 from bikefit.errors import StorageError
 from bikefit.fit_test_page import FitTestPage
 from bikefit.metrics import Metric
@@ -44,6 +46,8 @@ class Fakes:
         self.opened: list[QUrl] = []
         self.tracker: Tracker = CirclingAnkleTracker()
         self.now = NOW
+        self.answer = True
+        self.asked: list[str] = []
 
     def choose(self, parent: object) -> Path | None:
         return self.clip
@@ -51,6 +55,10 @@ class Fakes:
     def click(self, frame: MatLike) -> dict[Point, Pixel] | None:
         self.clicked_frames.append(frame)
         return self.clicks
+
+    def confirm(self, parent: object, question: str) -> bool:
+        self.asked.append(question)
+        return self.answer
 
     def track_with(self, side: Side) -> nullcontext[Tracker]:
         return nullcontext(self.tracker)
@@ -85,6 +93,7 @@ def page_for(storage: Storage, data_dir: Path, fakes: Fakes) -> FitTestPage:
         track_with=fakes.track_with,
         clock=lambda: fakes.now,
         open_url=fakes.opened.append,
+        confirm=fakes.confirm,
     )
 
 
@@ -340,17 +349,25 @@ def test_the_page_stays_responsive_and_locked_while_analyzing(
     storage: Storage, data_dir: Path, fakes: Fakes
 ) -> None:
     storage.add_bike(TERRAVOX)
+    stored(storage, data_dir / "clips", "earlier.mov")
     gate = GatedTracker()
     fakes.tracker = gate
     page = page_for(storage, data_dir, fakes)
     page.test_power_w.setValue(180)
     imported_and_calibrated(page)
+    page.tests.setCurrentRow(0)
+    assert page.delete_clip_button.isEnabled()
 
     page.analyze_button.click()
 
     assert gate.started.wait(10)
     assert page.status.text() == "Analyzing…"
-    for button in (page.import_button, page.calibrate_button, page.analyze_button):
+    for button in (
+        page.import_button,
+        page.calibrate_button,
+        page.analyze_button,
+        page.delete_clip_button,
+    ):
         assert not button.isEnabled()
     assert not page.bike.isEnabled()
     gate.release.set()
@@ -574,3 +591,94 @@ def test_trends_chart_every_test_of_the_bike(
         f"2026-12-14 09:30: {first:.1f}°",
         f"2026-12-14 10:30: {second:.1f}°",
     ]
+
+
+def test_a_tests_clip_can_be_deleted_keeping_the_test_and_its_report(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-37, AC-35
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(180)
+    imported_and_calibrated(page)
+    page.analyze_button.click()
+    wait_idle(page)
+    ((test_id, test),) = storage.load_tests(bike_id).items()
+    clip = data_dir / "clips" / str(test.clip_file)
+    assert page.delete_clip_button.isEnabled()
+
+    fakes.answer = False
+    page.delete_clip_button.click()
+    assert clip.exists()
+
+    fakes.answer = True
+    page.delete_clip_button.click()
+
+    assert fakes.asked == 2 * [
+        "Delete the clip of 2026-12-14 09:30 · IMG_0001.MOV · 180 W?"
+        " The test and its report are kept."
+    ]
+    assert not clip.exists()
+    assert storage.load_tests(bike_id)[test_id].clip_file is None
+    assert page.status.text() == "Clip deleted; the test and its report are kept."
+    assert page.tests.currentItem().text() == "2026-12-14 09:30 · IMG_0001.MOV (deleted) · 180 W"
+    assert not page.delete_clip_button.isEnabled()
+    page.report_button.click()
+    (url,) = fakes.opened
+    assert Path(url.toLocalFile()).read_text(encoding="utf-8") == (
+        storage.latest_analysis(test_id).report_html
+    )
+
+
+def test_clips_pruned_elsewhere_show_as_deleted_when_refreshed(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(180)
+    imported_and_calibrated(page)
+    page.analyze_button.click()
+    wait_idle(page)
+    (test_id,) = storage.load_tests(bike_id)
+    delete_clip(storage, data_dir / "clips", test_id)
+
+    page.refresh_bikes()
+
+    assert page.tests.currentItem().text().endswith("IMG_0001.MOV (deleted) · 180 W")
+    assert not page.delete_clip_button.isEnabled()
+
+
+def test_a_clip_that_cant_be_deleted_is_reported_and_the_test_no_longer_uses_it(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(TERRAVOX)
+    test_id = stored(storage, data_dir / "clips", "a.mov")
+    (data_dir / "clips" / "a.mov").unlink()
+    (data_dir / "clips" / "a.mov").mkdir()  # unlink() refuses a folder
+    page = page_for(storage, data_dir, fakes)
+    page.tests.setCurrentRow(0)
+
+    page.delete_clip_button.click()
+
+    assert page.status.text().startswith(
+        f"Couldn't delete the clip: can't delete the clip of test {test_id}:"
+    )
+    assert page.tests.currentItem().text().endswith("IMG_3069.MOV (deleted) · 180 W")
+    assert not page.delete_clip_button.isEnabled()
+
+
+def test_settings_shows_clips_saved_on_the_test_tab(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # NFR-10
+    storage.add_bike(TERRAVOX)
+    window = MainWindow(storage, data_dir)
+    tabs = window.centralWidget()
+    assert isinstance(tabs, QTabWidget)
+    tabs.setCurrentWidget(window.settings)
+    assert window.settings.usage.text() == "0 bytes"
+    tabs.setCurrentWidget(window.fit_test)
+    stored(storage, data_dir / "clips", "a.mov")  # as saving a test would
+
+    tabs.setCurrentWidget(window.settings)
+
+    assert clip_usage_bytes(data_dir / "clips") == 1000
+    assert window.settings.usage.text() == "1.00 kB"

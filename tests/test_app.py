@@ -80,7 +80,7 @@ def test_the_app_launches_with_its_tabs_and_creates_its_data(tmp_path: Path) -> 
     QTimer.singleShot(5000, QApplication.quit)  # fail rather than hang
 
     assert main(path) == 0
-    assert seen == ["Profile", "Bikes", "Test", "visible=True"]
+    assert seen == ["Profile", "Bikes", "Test", "Settings", "visible=True"]
     assert path.exists()
     assert (tmp_path / "BikeFit" / "presets" / "gravel.yaml").exists()
 
