@@ -25,14 +25,14 @@ def fill(page: ProfilePage) -> None:
 def test_profile_shows_unchanged_after_a_restart(tmp_path: Path) -> None:  # AC-1
     path = tmp_path / "bikefit.db"
     with Storage(path) as storage:
-        window = MainWindow(storage)
+        window = MainWindow(storage, tmp_path)
         fill(window.profile)
         window.profile.save_button.click()
         assert window.profile.status.text() == "Saved."
         window.close()
 
     with Storage(path) as storage:
-        restarted = MainWindow(storage)  # keep a reference; Qt deletes the page with it
+        restarted = MainWindow(storage, tmp_path)  # keep a reference; Qt deletes the page with it
         page = restarted.profile
         assert page.height_mm.value() == 1700
         assert page.inseam_mm.value() == 800
@@ -63,7 +63,7 @@ def test_an_incomplete_profile_is_not_saved_and_says_why(tmp_path: Path) -> None
         assert storage.load_profile() is None
 
 
-def test_the_app_launches_with_its_profile_tab_and_creates_its_database(tmp_path: Path) -> None:
+def test_the_app_launches_with_its_tabs_and_creates_its_data(tmp_path: Path) -> None:
     path = tmp_path / "BikeFit" / "bikefit.db"
     seen: list[str] = []
 
@@ -80,8 +80,9 @@ def test_the_app_launches_with_its_profile_tab_and_creates_its_database(tmp_path
     QTimer.singleShot(5000, QApplication.quit)  # fail rather than hang
 
     assert main(path) == 0
-    assert seen == ["Profile", "visible=True"]
+    assert seen == ["Profile", "Bikes", "visible=True"]
     assert path.exists()
+    assert (tmp_path / "BikeFit" / "presets" / "gravel.yaml").exists()
 
 
 def test_the_app_refuses_a_database_from_a_newer_bikefit(

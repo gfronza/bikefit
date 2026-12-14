@@ -1,10 +1,13 @@
 import sqlite3
+from dataclasses import astuple, fields
 from pathlib import Path
 from types import TracebackType
 from typing import Self
 
+from bikefit.bike import Bike, Geometry
 from bikefit.errors import StorageError
 from bikefit.profile import Discipline, Profile
+from bikefit.tracking import Side
 
 DATA_DIR = Path.home() / "Library" / "Application Support" / "BikeFit"
 DEFAULT_PATH = DATA_DIR / "bikefit.db"
@@ -26,7 +29,27 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
     )
     """,
     ),
+    (
+        """
+    CREATE TABLE bike (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        side TEXT NOT NULL,
+        preset TEXT NOT NULL,
+        stack_mm REAL,
+        reach_mm REAL,
+        seat_tube_angle_deg REAL,
+        head_tube_angle_deg REAL,
+        head_tube_length_mm REAL,
+        wheelbase_mm REAL,
+        bb_drop_mm REAL,
+        seat_tube_length_mm REAL,
+        fork_offset_mm REAL
+    )
+    """,
+    ),
 )
+GEOMETRY_COLUMNS = ", ".join(field.name for field in fields(Geometry))
 
 
 class Storage:
@@ -84,6 +107,42 @@ class Storage:
                     profile.injury_notes,
                 ),
             )
+
+    def load_bikes(self) -> dict[int, Bike]:
+        """Every bike by its id, in the order they were added."""
+        with self._db:
+            rows = self._db.execute(
+                f"SELECT id, name, side, preset, {GEOMETRY_COLUMNS} FROM bike ORDER BY id"
+            ).fetchall()
+        return {
+            bike_id: Bike(name, Side(side), preset, Geometry(*geometry))
+            for bike_id, name, side, preset, *geometry in rows
+        }
+
+    def add_bike(self, bike: Bike) -> int:
+        """Store a new bike and return its id."""
+        placeholders = ", ".join("?" * (3 + len(fields(Geometry))))
+        cursor = self._write_bike(
+            f"INSERT INTO bike (name, side, preset, {GEOMETRY_COLUMNS}) VALUES ({placeholders})",
+            bike,
+        )
+        assert cursor.lastrowid is not None
+        return cursor.lastrowid
+
+    def update_bike(self, bike_id: int, bike: Bike) -> None:
+        assignments = ", ".join(f"{column} = ?" for column in ("name", "side", "preset"))
+        geometry = ", ".join(f"{field.name} = ?" for field in fields(Geometry))
+        self._write_bike(f"UPDATE bike SET {assignments}, {geometry} WHERE id = ?", bike, bike_id)
+
+    def _write_bike(self, sql: str, bike: Bike, *extra: int) -> sqlite3.Cursor:
+        values = (bike.name, bike.side.value, bike.preset, *astuple(bike.geometry), *extra)
+        try:
+            with self._db:
+                return self._db.execute(sql, values)
+        except sqlite3.IntegrityError as err:
+            raise StorageError(f"a bike named {bike.name!r} already exists") from err
+        except sqlite3.Error as err:
+            raise StorageError(f"can't save {bike.name}: {err}") from err
 
     def _migrate(self) -> None:
         (version,) = self._db.execute("PRAGMA user_version").fetchone()

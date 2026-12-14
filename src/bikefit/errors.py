@@ -20,3 +20,7 @@ class StorageError(BikefitError):
 
 class PresetError(BikefitError):
     """A target preset is missing or its file can't be used."""
+
+
+class BikeError(BikefitError):
+    """A bike or its geometry is incomplete or out of range."""
