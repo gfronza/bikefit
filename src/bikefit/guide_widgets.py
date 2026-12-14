@@ -72,6 +72,11 @@ class CameraSetupGuide(QDialog):
         self.resize(760, 620)
 
 
+def show_camera_setup(parent: QWidget) -> None:
+    """Show the camera-setup guide and wait until the rider closes it."""
+    CameraSetupGuide(parent).exec()
+
+
 def with_help(field: QWidget, name: str) -> QWidget:
     """The field with a help control beside it that opens GUIDES[name]."""
     guide = GUIDES[name]

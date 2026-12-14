@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import override
 
 import cv2
@@ -18,6 +19,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from bikefit.calibration import Pixel, Point
 from bikefit.guides import click_example
+
+type PointClicker = Callable[[MatLike], dict[Point, Pixel] | None]
 
 PROMPT_HEIGHT = 36
 EXAMPLE = QSizeF(200, 150)  # beside the frame; the frame's default width leaves room for it

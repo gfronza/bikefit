@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication, QTabWidget, QToolButton
 from test_analysis import FIXTURES, INFO, CirclingAnkleTracker
 from test_claude import unreachable
 from test_clips import stored
-from test_live import FakeCamera
+from test_live import FakeCamera, wait_for
 from test_recommendations import GOOD, GOOD_ITEMS, MODEL, FakeClaude, record, streamed
 from test_storage import CALIBRATION
 
@@ -32,6 +32,8 @@ from bikefit.errors import StorageError
 from bikefit.fit_test import FitTest
 from bikefit.fit_test_page import MEASUREMENTS, FitTestPage
 from bikefit.guide_widgets import CameraSetupGuide, GuideDialog
+from bikefit.guided import Durations
+from bikefit.guided_view import GuidedTest
 from bikefit.guides import GUIDES
 from bikefit.live_view import LiveView
 from bikefit.metrics import Metric, Summary
@@ -273,6 +275,12 @@ def test_a_setup_value_outside_its_range_is_kept_only_when_confirmed(
     wait_idle(page)
     ((_, test),) = storage.load_tests(bike_id).items()
     assert test.setup.stem_length_mm == 300
+    assert page.measurements["stem_length_mm"].text() == "300"  # the next test starts from it
+    imported_and_calibrated(page)
+    page.analyze_button.click()  # and doesn't ask about it again
+    wait_idle(page)
+    assert len(fakes.asked) == 2
+    assert len(storage.load_tests(bike_id)) == 2
 
 
 def test_the_test_power_is_checked_against_its_range(
@@ -1313,3 +1321,176 @@ def test_live_view_tracks_the_bikes_filmed_side(
         time.sleep(0.005)
         QApplication.processEvents()
     assert cameras[0].stopped.is_set()
+
+
+def guided_page(
+    storage: Storage, data_dir: Path, fakes: Fakes, cameras: list[FakeCamera], guides: list[object]
+) -> FitTestPage:
+    def make_camera(on_frame: FrameHandler) -> FakeCamera:
+        cameras.append(FakeCamera(on_frame, count=100_000, clip=fakes.clip))
+        return cameras[-1]
+
+    return FitTestPage(
+        storage,
+        data_dir,
+        click=fakes.click,
+        track_with=fakes.track_with,
+        clock=lambda: fakes.now,
+        confirm=fakes.confirm,
+        make_client=lambda key: fakes.claude.client(key),
+        make_camera=make_camera,
+        show_setup=guides.append,
+    )
+
+
+def guided_view() -> GuidedTest:
+    (view,) = open_guided_views()
+    return view
+
+
+def open_guided_views() -> list[GuidedTest]:
+    widgets = QApplication.topLevelWidgets()
+    return [w for w in widgets if isinstance(w, GuidedTest) and w.isVisible()]
+
+
+def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # AC-13, AC-13.a, AC-47
+    bike_id = storage.add_bike(TERRAVOX)
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    storage.set_durations(Durations(warm_up_s=1, capture_s=30))
+    cameras: list[FakeCamera] = []
+    guides: list[object] = []
+    page = guided_page(storage, data_dir, fakes, cameras, guides)
+    page.test_power_w.setValue(200)
+
+    page.guided_button.click()
+
+    assert guides == [page]  # the bike's first test: the setup guide comes before calibrating
+    assert page.test_power_w.value() == 180  # FR-13.a: the standard power
+    assert not page.guided_button.isEnabled()
+    view = guided_view()
+    assert view.step.text().startswith("Step 1 of 3: get off the bike")
+    wait_for(view.action.isEnabled)  # once the camera runs
+    view.action.click()
+    wait_for(lambda: bool(fakes.clicked_frames))
+    (still,) = fakes.clicked_frames
+    assert still.shape == (1080, 1920, 3)
+    assert (still[100, 100] == (255, 0, 0)).all()  # the camera's own frame, no overlay on it
+    assert view.step.text() == (
+        "Step 2 of 3: set the trainer to ERG at 180 W, get on and start pedalling, then press"
+        " Start warm-up."
+    )
+    view.action.click()
+    warm_up_from = time.monotonic()
+    assert view.step.text() == "Warm-up: 0:01 left at 180 W. Recording starts on its own."
+    wait_for(lambda: bool(cameras[0].recordings))
+    assert time.monotonic() - warm_up_from >= 0.9
+    ((recording, seconds),) = cameras[0].recordings
+    assert (recording.parent, seconds) == (data_dir / "recordings", 30)
+    wait_for(lambda: page.status.text().startswith("Saved"))
+
+    ((_, test),) = storage.load_tests(bike_id).items()
+    assert test.setup.test_power_w == 180
+    assert test.calibration.points == CLICKS
+    assert -2 < test.calibration.frame_s < 0  # the still came just before the capture
+    assert page.calibration_label.text().startswith(
+        "Calibrated on a still taken before the capture: "
+    )
+    assert test.clip_file is not None and fakes.clip is not None
+    assert (data_dir / "clips" / test.clip_file).read_bytes() == fakes.clip.read_bytes()
+    assert not recording.exists()  # the test keeps its own copy
+    wait_for(lambda: page.guided_button.isEnabled())  # the window closed itself
+    page.guided_button.click()
+    assert guides == [page]  # not again for a bike with tests
+    guided_view().close()
+
+
+def test_a_guided_test_needs_the_standard_power_and_a_wheelbase(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(Bike("No geometry", Side.LEFT, "gravel", Geometry()))
+    page = guided_page(storage, data_dir, fakes, [], [])
+
+    page.guided_button.click()
+    assert page.status.text() == (
+        "Can't start the guided test: save your profile and its standard test power first."
+    )
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    page.guided_button.click()
+    assert page.status.text() == (
+        "Can't start the guided test: type the wheelbase from the bike's geometry."
+    )
+    assert open_guided_views() == []
+
+
+def test_closing_during_the_warm_up_records_nothing(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(TERRAVOX)
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    storage.set_durations(Durations(warm_up_s=1, capture_s=30))
+    cameras: list[FakeCamera] = []
+    page = guided_page(storage, data_dir, fakes, cameras, [])
+    page.guided_button.click()
+    view = guided_view()
+    wait_for(view.action.isEnabled)
+    view.action.click()
+    wait_for(lambda: bool(fakes.clicked_frames))
+    view.action.click()
+
+    view.close()
+    time.sleep(1.2)
+    QApplication.processEvents()
+
+    assert cameras[0].recordings == []
+    wait_for(lambda: page.guided_button.isEnabled())
+
+
+def test_a_failed_recording_says_so_and_saves_nothing(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    bike_id = storage.add_bike(TERRAVOX)
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    storage.set_durations(Durations(warm_up_s=0, capture_s=30))
+    cameras: list[FakeCamera] = []
+
+    def make_camera(on_frame: FrameHandler) -> FakeCamera:
+        cameras.append(FakeCamera(on_frame, count=100_000))  # no clip: the recording fails
+        return cameras[-1]
+
+    page = FitTestPage(
+        storage, data_dir, click=fakes.click, make_camera=make_camera, show_setup=lambda p: None
+    )
+    page.guided_button.click()
+    view = guided_view()
+    wait_for(view.action.isEnabled)
+    view.action.click()
+    wait_for(lambda: bool(fakes.clicked_frames))
+    view.action.click()
+
+    wait_for(lambda: view.step.text().startswith("Recording failed"))
+    assert view.step.text() == (
+        "Recording failed: the encoder failed. Close this window and start again."
+    )
+    assert storage.load_tests(bike_id) == {}
+    view.close()
+
+
+def test_closing_the_calibration_lets_the_rider_try_again(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(TERRAVOX)
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    page = guided_page(storage, data_dir, fakes, [], [])
+    fakes.clicks = None
+    page.guided_button.click()
+    view = guided_view()
+    wait_for(view.action.isEnabled)
+
+    view.action.click()
+
+    wait_for(lambda: view.step.text().startswith("Calibration closed before saving. Step 1"))
+    assert view.action.text() == "Calibrate"
+    assert view.action.isEnabled()
+    view.close()

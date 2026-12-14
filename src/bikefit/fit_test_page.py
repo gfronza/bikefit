@@ -4,7 +4,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import cast
 
-from cv2.typing import MatLike
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -26,8 +25,8 @@ from PySide6.QtWidgets import (
 )
 
 from bikefit.background import Job
-from bikefit.calibration import Calibration, Pixel, Point
-from bikefit.calibration_view import click_points
+from bikefit.calibration import Calibration
+from bikefit.calibration_view import PointClicker, click_points
 from bikefit.camera import ContinuityCamera
 from bikefit.claude import ClientFactory, Outcome, client_for
 from bikefit.clips import delete_clip
@@ -45,7 +44,15 @@ from bikefit.fit_test import (
 )
 from bikefit.forms import parse_number
 from bikefit.frame_fit import TradeOffs, explain_fit, fit_onto, render_frame_fit
-from bikefit.guide_widgets import CameraSetupGuide, Confirm, ask, confirm_typical, with_help
+from bikefit.guide_widgets import (
+    CameraSetupGuide,
+    Confirm,
+    ask,
+    confirm_typical,
+    show_camera_setup,
+    with_help,
+)
+from bikefit.guided_view import GuidedCapture, GuidedTest
 from bikefit.live_view import CameraFactory, LiveView
 from bikefit.mediapipe_tracker import MediaPipeTracker
 from bikefit.presets import Preset, load_preset
@@ -57,7 +64,8 @@ from bikefit.trends import render_trends
 from bikefit.video import Clip, frame_at, read_clip
 
 type ClipChooser = Callable[[QWidget], Path | None]
-type PointClicker = Callable[[MatLike], dict[Point, Pixel] | None]
+
+RECORDINGS = "recordings"  # guided captures, until their test keeps a copy
 
 # The manual setup fields typed as measurements (FR-5), with their labels.
 MEASUREMENTS = {
@@ -66,6 +74,15 @@ MEASUREMENTS = {
     "spacer_stack_mm": "spacer stack (mm)",
     "crank_length_mm": "crank length (mm)",
 }
+
+
+def _guided(setup: Setup | None) -> dict[str, float | None]:
+    """The setup's guided measurements; a test power of 0 means not set."""
+    if setup is None:
+        return {}
+    typed: dict[str, float | None] = {name: getattr(setup, name) for name in MEASUREMENTS}
+    typed["test_power_w"] = setup.test_power_w or None
+    return typed
 
 
 def choose_clip(parent: QWidget) -> Path | None:
@@ -97,10 +114,12 @@ class FitTestPage(QWidget):
         confirm: Confirm = ask,
         make_client: ClientFactory = client_for,
         make_camera: CameraFactory = ContinuityCamera,
+        show_setup: Callable[[QWidget], None] = show_camera_setup,
     ) -> None:
         super().__init__()
         self._make_client = make_client
         self._make_camera = make_camera
+        self._setup_guide = show_setup
         self._live: LiveView | None = None
         self._confirm = confirm
         self._storage = storage
@@ -137,6 +156,7 @@ class FitTestPage(QWidget):
         self.analyze_button = QPushButton("Analyze and save")
         self.live_button = QPushButton("Live view")
         self.setup_button = QPushButton("Camera setup")
+        self.guided_button = QPushButton("Guided test")
         self.progress = QProgressBar()
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -159,7 +179,10 @@ class FitTestPage(QWidget):
 
         form = QFormLayout()
         form.addRow("Bike", self.bike)
-        form.addRow(self.live_button, self.setup_button)
+        cameras = QHBoxLayout()
+        for button in (self.guided_button, self.live_button, self.setup_button):
+            cameras.addWidget(button)
+        form.addRow(cameras)
         form.addRow(self.import_button, self.clip_label)
         form.addRow("Test power", with_help(self.test_power_w, "test_power_w"))
         for name, box in self.measurements.items():
@@ -191,6 +214,7 @@ class FitTestPage(QWidget):
         self.bike.currentIndexChanged.connect(self._bike_changed)
         self.import_button.clicked.connect(self.import_clip)
         self.live_button.clicked.connect(self.show_live_view)
+        self.guided_button.clicked.connect(self.start_guided_test)
         self.setup_button.clicked.connect(lambda: CameraSetupGuide(self).show())
         self.calibrate_button.clicked.connect(self.calibrate)
         self.analyze_button.clicked.connect(self.analyze_and_save)
@@ -239,7 +263,7 @@ class FitTestPage(QWidget):
             wheelbase_mm = parse_number(self.wheelbase_mm.text(), "wheelbase")
             if wheelbase_mm is None:
                 raise FormError("type the wheelbase from the bike's geometry")
-            if not confirm_typical(self, {"wheelbase_mm": wheelbase_mm}, self._confirm):
+            if not self._wheelbase_confirmed(wheelbase_mm):
                 self.status.setText("Not calibrated: check the wheelbase.")
                 return
             frame_s, frame = frame_at(self._clip, self.frame_s.value())
@@ -251,16 +275,26 @@ class FitTestPage(QWidget):
             self._drop_calibration()
             self.status.setText(f"Not calibrated: {err}.")
             return
+        self._show_calibration(f"at {frame_s:.2f} s")
+        self.status.clear()
+        self._update_buttons()
+
+    def _wheelbase_confirmed(self, wheelbase_mm: float) -> bool:
+        bike_id = self.bike.currentData()
+        tests = {} if bike_id is None else self._storage.load_tests(bike_id)
+        kept = {"wheelbase_mm": tests[max(tests)].calibration.wheelbase_mm} if tests else {}
+        return confirm_typical(self, {"wheelbase_mm": wheelbase_mm}, self._confirm, kept)
+
+    def _show_calibration(self, where: str) -> None:
+        assert self._calibration is not None
         warning = self._calibration.level_warning
         measured = self._calibration.measurements
         self.calibration_label.setText(
-            f"Calibrated at {frame_s:.2f} s: {self._calibration.mm_per_px:.3f} mm/px. "
+            f"Calibrated {where}: {self._calibration.mm_per_px:.3f} mm/px. "
             f"Saddle height {round(measured.saddle_height_mm)} mm, setback "
             f"{round(measured.setback_mm)} mm, reach {round(measured.reach_mm)} mm, drop "
             f"{round(measured.drop_mm)} mm." + ("" if warning is None else f" {warning}")
         )
-        self.status.clear()
-        self._update_buttons()
 
     def analyze_and_save(self) -> None:
         clip, calibration, bike_id = self._clip, self._calibration, self.bike.currentData()
@@ -270,9 +304,8 @@ class FitTestPage(QWidget):
         except BikefitError as err:
             self.status.setText(f"Not analyzed: {err}.")
             return
-        typed = {name: getattr(setup, name) for name in MEASUREMENTS}
-        typed["test_power_w"] = setup.test_power_w or None  # 0 is "not set"
-        if not confirm_typical(self, typed, self._confirm):
+        last = self._storage.last_setup(bike_id)
+        if not confirm_typical(self, _guided(setup), self._confirm, _guided(last)):
             self.status.setText("Not analyzed: check the values outside their typical range.")
             return
         bike = self._storage.load_bikes()[bike_id]
@@ -308,6 +341,8 @@ class FitTestPage(QWidget):
             self.status.setText(
                 f"Saved: {record.usable_strokes} usable of {record.detected_strokes} strokes."
             )
+            if clip.path.parent == self._data_dir / RECORDINGS:
+                clip.path.unlink()  # the test keeps its own copy among the clips
             self._ask_claude(test_id)
 
         self.status.setText("Analyzing…")
@@ -487,15 +522,67 @@ class FitTestPage(QWidget):
         self.claude_status.setText("Asking Claude about the trade-offs…")
         self._run(work, show)
 
+    def start_guided_test(self) -> None:
+        """FR-13: calibrate on a live still, ERG prompt, warm-up, then a timed capture."""
+        bike_id = self.bike.currentData()
+        assert bike_id is not None, "the button needs a bike"
+        profile = self._storage.load_profile()
+        try:
+            if profile is None:
+                raise FormError("save your profile and its standard test power first")
+            wheelbase_mm = parse_number(self.wheelbase_mm.text(), "wheelbase")
+            if wheelbase_mm is None:
+                raise FormError("type the wheelbase from the bike's geometry")
+        except BikefitError as err:
+            self.status.setText(f"Can't start the guided test: {err}.")
+            return
+        if not self._wheelbase_confirmed(wheelbase_mm):
+            self.status.setText("Can't start the guided test: check the wheelbase.")
+            return
+        if not self._storage.load_tests(bike_id):
+            self._setup_guide(self)  # AC-47: before a bike's first test
+        self.test_power_w.setValue(profile.test_power_w)  # FR-13.a
+        recordings = self._data_dir / RECORDINGS
+        recordings.mkdir(parents=True, exist_ok=True)
+        view = GuidedTest(
+            self._storage.load_bikes()[bike_id].side,
+            wheelbase_mm,
+            profile.test_power_w,
+            self._storage.durations(),
+            recordings / f"guided-{self._clock():%Y%m%d-%H%M%S}.mov",
+            self._click,
+            self._make_camera,
+            self._track_with,
+        )
+        view.captured.connect(self._guided_captured)
+        self._open_live(view)
+
+    def _guided_captured(self, result: object) -> None:
+        assert isinstance(result, GuidedCapture)
+        self._clip = None
+        self._drop_calibration()
+        self.status.setText("Reading the recording…")
+
+        def read(clip: object) -> None:
+            self._clip_read(clip)
+            self._calibration = result.calibration
+            self._show_calibration("on a still taken before the capture")
+            self.analyze_and_save()
+
+        self._run(lambda progress: read_clip(result.recorded.path), read)
+
     def show_live_view(self) -> None:
         """FR-12: the iPhone feed with the bike's filmed side tracked."""
         bike_id = self.bike.currentData()
         assert bike_id is not None, "the button needs a bike"
         side = self._storage.load_bikes()[bike_id].side
-        self._live = LiveView(side, self._make_camera, self._track_with)
-        self._live.finished.connect(self._live_finished)
-        self._live.show()
-        self._live.start()
+        self._open_live(LiveView(side, self._make_camera, self._track_with))
+
+    def _open_live(self, view: LiveView) -> None:
+        self._live = view
+        view.finished.connect(self._live_finished)
+        view.show()
+        view.start()
         self._update_buttons()
 
     def _live_finished(self) -> None:
@@ -706,6 +793,7 @@ class FitTestPage(QWidget):
         self.bike.setEnabled(idle)
         self.import_button.setEnabled(idle)
         self.live_button.setEnabled(has_bike and self._live is None)  # one camera user at a time
+        self.guided_button.setEnabled(idle and has_bike and self._live is None)
         self.calibrate_button.setEnabled(idle and self._clip is not None)
         self.analyze_button.setEnabled(
             idle and has_bike and self._clip is not None and self._calibration is not None

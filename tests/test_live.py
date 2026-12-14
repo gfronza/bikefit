@@ -1,8 +1,10 @@
 import math
+import shutil
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
+from pathlib import Path
 from typing import override
 
 import numpy as np
@@ -14,6 +16,7 @@ from bikefit.camera import FrameHandler
 from bikefit.errors import CameraError
 from bikefit.live import AngleWindow, LiveFrame, LiveTracking, Meter, RollingAngles, angle_lines
 from bikefit.live_view import LiveView
+from bikefit.recorder import Recorded, RecordingDone
 from bikefit.tracking import Joint, Landmark, Pose, Side, Tracker, TrackerInfo
 
 
@@ -233,16 +236,26 @@ def test_the_meter_measures_rate_and_latency_from_capture() -> None:  # NFR-1
 
 
 class FakeCamera:
-    """Sends `count` blue frames from its own thread once started, captured `age_s` ago."""
+    """Sends `count` blue frames from its own thread once started, captured `age_s` ago.
+
+    A recording copies `clip` to its path, as if the iPhone had filmed it.
+    """
 
     def __init__(
-        self, on_frame: FrameHandler, count: int = 20, fail: str = "", age_s: float = 0.0
+        self,
+        on_frame: FrameHandler,
+        count: int = 20,
+        fail: str = "",
+        age_s: float = 0.0,
+        clip: Path | None = None,
     ) -> None:
         self._on_frame = on_frame
         self._count = count
         self._fail = fail
         self._age_s = age_s
+        self._clip = clip
         self.stopped = threading.Event()
+        self.recordings: list[tuple[Path, float]] = []
 
     def start(self) -> None:
         if self._fail:
@@ -260,6 +273,18 @@ class FakeCamera:
 
     def stop(self) -> None:
         self.stopped.set()
+
+    def record(self, path: Path, seconds: float, on_done: RecordingDone) -> None:
+        self.recordings.append((path, seconds))
+
+        def film() -> None:
+            if self._clip is None:
+                on_done(CameraError("the encoder failed"))
+                return
+            shutil.copy(self._clip, path)
+            on_done(Recorded(path, frames=round(seconds * 60), dropped=0))
+
+        threading.Thread(target=film, daemon=True).start()
 
 
 class InstantTracker(GatedTracker):

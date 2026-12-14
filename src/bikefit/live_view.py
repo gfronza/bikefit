@@ -4,8 +4,10 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import ExitStack
+from pathlib import Path
 from typing import Protocol, override
 
+from cv2.typing import MatLike
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QImage, QPixmap
 from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
@@ -15,6 +17,7 @@ from bikefit.errors import BikefitError
 from bikefit.fit_test import TrackerFactory
 from bikefit.live import LiveFrame, LiveTracking, Meter
 from bikefit.mediapipe_tracker import MediaPipeTracker
+from bikefit.recorder import RecordingDone
 from bikefit.tracking import Side
 
 
@@ -22,6 +25,8 @@ class Camera(Protocol):
     def start(self) -> None: ...
 
     def stop(self) -> None: ...
+
+    def record(self, path: Path, seconds: float, on_done: RecordingDone) -> None: ...
 
 
 type CameraFactory = Callable[[FrameHandler], Camera]
@@ -32,9 +37,13 @@ class LiveView(QWidget):
 
     finished = Signal()
     """Closed and with its camera and tracker released; emitted once, on the UI thread."""
+    started = Signal()
+    """The camera runs; emitted once, on the UI thread."""
     _frame_ready = Signal()
     _failed = Signal(str)
     _stack_closed = Signal()
+    _camera_started = Signal()
+    _still_taken = Signal(object, object, float)
 
     def __init__(
         self,
@@ -50,6 +59,8 @@ class LiveView(QWidget):
         self._track_with = track_with
         self._lock = threading.Lock()
         self._latest: LiveFrame | None = None
+        self._camera: Camera | None = None
+        self._still_wanted: Callable[[MatLike, float], None] | None = None
         self._closing = False
         self._stopping = False
         self._started = False
@@ -68,6 +79,8 @@ class LiveView(QWidget):
         self._frame_ready.connect(self._show, Qt.ConnectionType.QueuedConnection)
         self._failed.connect(self._fail)
         self._stack_closed.connect(self._released_now, Qt.ConnectionType.QueuedConnection)
+        self._camera_started.connect(self.started, Qt.ConnectionType.QueuedConnection)
+        self._still_taken.connect(self._hand_over_still, Qt.ConnectionType.QueuedConnection)
         self._watchdog = QTimer(self)
         self._watchdog.setInterval(500)
         self._watchdog.timeout.connect(self._check_feed)
@@ -83,7 +96,15 @@ class LiveView(QWidget):
             tracking = LiveTracking(tracker, self._deliver, self._tracking_failed)
             tracking.start()
             self._stack.callback(tracking.stop)
-            camera = self._make_camera(tracking.offer)
+
+            def arrived(frame: MatLike, captured_s: float) -> None:
+                with self._lock:
+                    wanted, self._still_wanted = self._still_wanted, None
+                if wanted is not None:  # copied before tracking draws over the frame
+                    self._still_taken.emit(wanted, frame.copy(), captured_s)
+                tracking.offer(frame, captured_s)
+
+            camera = self._make_camera(arrived)
             camera.start()
             self._stack.callback(camera.stop)  # stops first: callbacks run last-in, first-out
         except BikefitError as err:
@@ -96,9 +117,28 @@ class LiveView(QWidget):
             raise  # the thread's excepthook prints the traceback
         with self._lock:
             self._started = True
+            self._camera = camera
             stop_now = self._closing or self._stopping
         if stop_now:  # closed or failed while the camera was starting
             self._stop_from_start_thread()
+        else:
+            self._camera_started.emit()
+
+    def take_still(self, then: Callable[[MatLike, float], None]) -> None:
+        """Hand the next camera frame, without the overlay, and its capture time to `then`."""
+        with self._lock:
+            self._still_wanted = then
+
+    def _hand_over_still(
+        self, then: Callable[[MatLike, float], None], frame: MatLike, captured_s: float
+    ) -> None:
+        then(frame, captured_s)
+
+    def record(self, path: Path, seconds: float, on_done: RecordingDone) -> None:
+        with self._lock:
+            camera = self._camera
+        assert camera is not None, "record only once the camera has started"
+        camera.record(path, seconds, on_done)
 
     def _stop_from_start_thread(self) -> None:
         # Until start-up ends, only this thread touches the stack.

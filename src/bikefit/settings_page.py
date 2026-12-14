@@ -18,12 +18,13 @@ from bikefit.clips import clip_usage_bytes, format_size, prune_clips
 from bikefit.errors import BikefitError, StorageError
 from bikefit.fit_test_page import now
 from bikefit.guide_widgets import ask
+from bikefit.guided import Durations
 from bikefit.storage import Storage
 
 
 class SettingsPage(QWidget):
-    """The Claude connection (FR-40, FR-41), the space stored clips take (NFR-10), and
-    deleting old ones (FR-37)."""
+    """The Claude connection (FR-40, FR-41), the guided test's durations (FR-13), the space
+    stored clips take (NFR-10), and deleting old ones (FR-37)."""
 
     def __init__(
         self,
@@ -56,6 +57,16 @@ class SettingsPage(QWidget):
         self.age_days.setValue(30)
         self.age_days.setSuffix(" days")
         self.prune_button = QPushButton("Delete clips older than")
+        durations = storage.durations()
+        self.warm_up_s = QSpinBox()
+        self.warm_up_s.setRange(0, 1800)
+        self.warm_up_s.setSuffix(" s")
+        self.warm_up_s.setValue(durations.warm_up_s)
+        self.capture_s = QSpinBox()
+        self.capture_s.setRange(10, 300)
+        self.capture_s.setSuffix(" s")
+        self.capture_s.setValue(durations.capture_s)
+        self.save_durations_button = QPushButton("Save durations")
         self.status = QLabel()
         self.status.setWordWrap(True)
 
@@ -65,6 +76,9 @@ class SettingsPage(QWidget):
         form.addRow("Claude model ID", self.model_id)
         form.addRow(self.save_model_button, self.test_button)
         form.addRow(self.claude_status)
+        form.addRow("Guided test warm-up", self.warm_up_s)
+        form.addRow("Guided test capture", self.capture_s)
+        form.addRow(self.save_durations_button)
         form.addRow("Stored clips use", self.usage)
         form.addRow(self.prune_button, self.age_days)
         form.addRow(self.status)
@@ -72,6 +86,7 @@ class SettingsPage(QWidget):
         self.prune_button.clicked.connect(self.prune)
         self.save_key_button.clicked.connect(self.save_key)
         self.save_model_button.clicked.connect(self.save_model)
+        self.save_durations_button.clicked.connect(self.save_durations)
         self.test_button.clicked.connect(self.test_connection)
         self.refresh()
 
@@ -88,6 +103,17 @@ class SettingsPage(QWidget):
         self.api_key.clear()  # the key lives in the Keychain, not in the window
         self.claude_status.setText("Key saved to the Keychain.")
         self._show_key_source()
+
+    def save_durations(self) -> None:
+        try:
+            self._storage.set_durations(Durations(self.warm_up_s.value(), self.capture_s.value()))
+        except BikefitError as err:
+            self.status.setText(f"Durations not saved: {err}.")
+            return
+        self.status.setText(
+            f"Guided tests will warm up for {self.warm_up_s.value()} s"
+            f" and record for {self.capture_s.value()} s."
+        )
 
     def save_model(self) -> None:
         try:

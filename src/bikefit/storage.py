@@ -11,6 +11,7 @@ from bikefit.calibration import calibration_from_json, calibration_to_json
 from bikefit.claude import DEFAULT_MODEL, ClaudeCall
 from bikefit.errors import StorageError
 from bikefit.fit_test import AnalysisRecord, FitTest
+from bikefit.guided import Durations
 from bikefit.metrics import Metric, Summary
 from bikefit.profile import Discipline, Profile
 from bikefit.recommendations import Recommendations, from_json, to_json
@@ -354,6 +355,31 @@ class Storage:
                 )
         except sqlite3.Error as err:
             raise StorageError(f"can't save the model ID: {err}") from err
+
+    def durations(self) -> Durations:
+        """FR-13: the guided test's warm-up and capture lengths."""
+        with self._db:
+            rows = dict(
+                self._db.execute(
+                    "SELECT name, value FROM setting WHERE name IN ('warm_up_s', 'capture_s')"
+                ).fetchall()
+            )
+        default = Durations()
+        return Durations(
+            warm_up_s=int(rows.get("warm_up_s", default.warm_up_s)),
+            capture_s=int(rows.get("capture_s", default.capture_s)),
+        )
+
+    def set_durations(self, durations: Durations) -> None:
+        try:
+            with self._db:
+                self._db.executemany(
+                    "INSERT INTO setting (name, value) VALUES (?, ?)"
+                    " ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+                    [("warm_up_s", durations.warm_up_s), ("capture_s", durations.capture_s)],
+                )
+        except sqlite3.Error as err:
+            raise StorageError(f"can't save the durations: {err}") from err
 
     def add_claude_call(self, call: ClaudeCall) -> None:
         try:

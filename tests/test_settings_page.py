@@ -9,6 +9,8 @@ from test_claude import KEY, FakeApi, error, sent_key
 from test_clips import stored
 
 from bikefit.claude import KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE, ClaudeCall, save_api_key
+from bikefit.errors import FormError
+from bikefit.guided import Durations
 from bikefit.settings_page import SettingsPage
 from bikefit.storage import Storage
 
@@ -178,3 +180,30 @@ def test_blank_keys_and_model_ids_are_refused(tmp_path: Path, keychain: MemoryKe
         assert page.claude_status.text() == "Model ID not saved: type a model ID."
         assert keychain.passwords == {}
         assert storage.model_id() == "claude-opus-5-5"
+
+
+def test_the_guided_test_durations_default_and_survive_a_restart(tmp_path: Path) -> None:  # FR-13
+    path = tmp_path / "bikefit.db"
+    with Storage(path) as storage:
+        page = SettingsPage(storage, tmp_path)
+        assert (page.warm_up_s.value(), page.capture_s.value()) == (120, 45)
+
+        page.warm_up_s.setValue(60)
+        page.capture_s.setValue(30)
+        page.save_durations_button.click()
+
+        assert page.status.text() == "Guided tests will warm up for 60 s and record for 30 s."
+    with Storage(path) as storage:
+        assert storage.durations() == Durations(warm_up_s=60, capture_s=30)
+        assert (SettingsPage(storage, tmp_path).warm_up_s.value()) == 60
+
+
+@pytest.mark.parametrize(
+    ("warm_up_s", "capture_s", "error"),
+    [(-1, 45, "the warm-up must be 0 to 1800 s"), (120, 5, "the capture must be 10 to 300 s")],
+)
+def test_durations_outside_their_limits_are_refused(
+    warm_up_s: int, capture_s: int, error: str
+) -> None:
+    with pytest.raises(FormError, match=error):
+        Durations(warm_up_s, capture_s)
