@@ -38,14 +38,14 @@ def test_two_bikes_are_listed_with_their_side_and_preset_after_a_restart(
 ) -> None:  # AC-2
     path = tmp_path / "bikefit.db"
     with Storage(path) as storage:
-        window = MainWindow(storage, presets)
+        window = MainWindow(storage, tmp_path)
         enter(window.bikes, "Terravox Evo", Side.LEFT, "gravel", stack_mm="582")
         assert window.bikes.status.text() == "Saved."
         enter(window.bikes, "Road", Side.RIGHT, "road-aggressive")
         window.close()
 
     with Storage(path) as storage:
-        restarted = MainWindow(storage, presets)  # keep a reference; Qt deletes the page with it
+        restarted = MainWindow(storage, tmp_path)  # keep a reference; Qt deletes the page with it
         assert listed(restarted.bikes) == [
             "Terravox Evo (left, gravel)",
             "Road (right, road-aggressive)",

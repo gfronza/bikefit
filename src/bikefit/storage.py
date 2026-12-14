@@ -1,13 +1,18 @@
+import json
 import sqlite3
-from dataclasses import astuple, fields
+from dataclasses import asdict, astuple, fields
+from datetime import datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Self
 
 from bikefit.bike import Bike, Geometry
+from bikefit.calibration import calibration_from_json, calibration_to_json
 from bikefit.errors import StorageError
+from bikefit.fit_test import AnalysisRecord, FitTest, Setup
+from bikefit.metrics import Metric, Summary
 from bikefit.profile import Discipline, Profile
-from bikefit.tracking import Side
+from bikefit.tracking import Side, TrackerInfo
 
 DATA_DIR = Path.home() / "Library" / "Application Support" / "BikeFit"
 DEFAULT_PATH = DATA_DIR / "bikefit.db"
@@ -48,8 +53,41 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
     )
     """,
     ),
+    (
+        """
+    CREATE TABLE test (
+        id INTEGER PRIMARY KEY,
+        bike_id INTEGER NOT NULL REFERENCES bike (id),
+        created_at TEXT NOT NULL,
+        clip_name TEXT NOT NULL,
+        clip_file TEXT,
+        test_power_w INTEGER NOT NULL,
+        stem_length_mm REAL,
+        stem_angle_deg REAL,
+        spacer_stack_mm REAL,
+        crank_length_mm REAL,
+        saddle_model TEXT NOT NULL,
+        notes TEXT NOT NULL,
+        calibration TEXT NOT NULL
+    )
+    """,
+        """
+    CREATE TABLE analysis (
+        id INTEGER PRIMARY KEY,
+        test_id INTEGER NOT NULL REFERENCES test (id),
+        created_at TEXT NOT NULL,
+        tracker TEXT NOT NULL,
+        detected_strokes INTEGER NOT NULL,
+        usable_strokes INTEGER NOT NULL,
+        cadence_rpm REAL,
+        metrics TEXT NOT NULL,
+        report_html TEXT NOT NULL
+    )
+    """,
+    ),
 )
 GEOMETRY_COLUMNS = ", ".join(field.name for field in fields(Geometry))
+SETUP_COLUMNS = ", ".join(field.name for field in fields(Setup))
 
 
 class Storage:
@@ -143,6 +181,96 @@ class Storage:
             raise StorageError(f"a bike named {bike.name!r} already exists") from err
         except sqlite3.Error as err:
             raise StorageError(f"can't save {bike.name}: {err}") from err
+
+    def add_test(self, test: FitTest, analysis: AnalysisRecord) -> int:
+        """Store a test with its first analysis, both or neither, and return the test's id."""
+        try:
+            with self._db:
+                cursor = self._db.execute(
+                    f"INSERT INTO test (bike_id, created_at, clip_name, clip_file, {SETUP_COLUMNS},"
+                    f" calibration) VALUES ({', '.join('?' * (5 + len(fields(Setup))))})",
+                    (
+                        test.bike_id,
+                        test.created_at.isoformat(),
+                        test.clip_name,
+                        test.clip_file,
+                        *astuple(test.setup),
+                        calibration_to_json(test.calibration),
+                    ),
+                )
+                assert cursor.lastrowid is not None
+                self._db.execute(
+                    "INSERT INTO analysis (test_id, created_at, tracker, detected_strokes,"
+                    " usable_strokes, cadence_rpm, metrics, report_html)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        cursor.lastrowid,
+                        analysis.created_at.isoformat(),
+                        json.dumps(asdict(analysis.tracker)),
+                        analysis.detected_strokes,
+                        analysis.usable_strokes,
+                        analysis.cadence_rpm,
+                        json.dumps(
+                            {m.name.lower(): [s.median, s.iqr] for m, s in analysis.metrics.items()}
+                        ),
+                        analysis.report_html,
+                    ),
+                )
+        except sqlite3.Error as err:
+            raise StorageError(f"can't save the test: {err}") from err
+        return cursor.lastrowid
+
+    def load_tests(self, bike_id: int) -> dict[int, FitTest]:
+        """A bike's tests by id, oldest first."""
+        with self._db:
+            rows = self._db.execute(
+                f"SELECT id, created_at, clip_name, clip_file, {SETUP_COLUMNS}, calibration"
+                " FROM test WHERE bike_id = ? ORDER BY id",
+                (bike_id,),
+            ).fetchall()
+        tests = {}
+        for test_id, created_at, clip_name, clip_file, *setup, calibration in rows:
+            tests[test_id] = FitTest(
+                bike_id=bike_id,
+                created_at=datetime.fromisoformat(created_at),
+                clip_name=clip_name,
+                clip_file=clip_file,
+                setup=Setup(*setup),
+                calibration=calibration_from_json(calibration, f"test {test_id}'s calibration"),
+            )
+        return tests
+
+    def last_setup(self, bike_id: int) -> Setup | None:
+        """The setup of the bike's most recent test, to prefill the next one (FR-6)."""
+        with self._db:
+            row = self._db.execute(
+                f"SELECT {SETUP_COLUMNS} FROM test WHERE bike_id = ? ORDER BY id DESC LIMIT 1",
+                (bike_id,),
+            ).fetchone()
+        return None if row is None else Setup(*row)
+
+    def latest_analysis(self, test_id: int) -> AnalysisRecord:
+        with self._db:
+            row = self._db.execute(
+                "SELECT created_at, tracker, detected_strokes, usable_strokes, cadence_rpm,"
+                " metrics, report_html FROM analysis WHERE test_id = ? ORDER BY id DESC LIMIT 1",
+                (test_id,),
+            ).fetchone()
+        if row is None:
+            raise StorageError(f"test {test_id} has no analysis")
+        created_at, tracker, detected, usable, cadence, metrics, report_html = row
+        return AnalysisRecord(
+            created_at=datetime.fromisoformat(created_at),
+            tracker=TrackerInfo(**json.loads(tracker)),
+            detected_strokes=detected,
+            usable_strokes=usable,
+            cadence_rpm=cadence,
+            metrics={
+                Metric[name.upper()]: Summary(median, iqr)
+                for name, (median, iqr) in json.loads(metrics).items()
+            },
+            report_html=report_html,
+        )
 
     def _migrate(self) -> None:
         (version,) = self._db.execute("PRAGMA user_version").fetchone()

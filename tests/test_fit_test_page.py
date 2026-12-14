@@ -1,0 +1,466 @@
+import shutil
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import nullcontext
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from cv2.typing import MatLike
+from PySide6.QtCore import QUrl
+from PySide6.QtWidgets import QApplication, QTabWidget
+from test_analysis import FIXTURES, INFO, CirclingAnkleTracker
+
+from bikefit.app import MainWindow
+from bikefit.bike import Bike, Geometry
+from bikefit.calibration import Pixel, Point
+from bikefit.errors import StorageError
+from bikefit.fit_test import Setup
+from bikefit.fit_test_page import FitTestPage
+from bikefit.presets import install_presets
+from bikefit.profile import Discipline, Profile
+from bikefit.storage import Storage
+from bikefit.tracking import Pose, Side, Tracker
+from bikefit.video import read_clip
+
+pytestmark = pytest.mark.usefixtures("qapp")
+
+NOW = datetime(2026, 12, 14, 9, 30, tzinfo=UTC)
+TERRAVOX = Bike("Terravox Evo", Side.LEFT, "gravel", Geometry(wheelbase_mm=1067))
+# Axles 80 px apart and level.
+CLICKS = {point: (100.0 + 80 * i, 300.0) for i, point in enumerate(Point)}
+
+
+class Fakes:
+    """Stands in for the file dialog, calibration window, tracker, clock and browser."""
+
+    def __init__(self, clip: Path | None) -> None:
+        self.clip = clip
+        self.clicks: dict[Point, Pixel] | None = CLICKS
+        self.clicked_frames: list[MatLike] = []
+        self.opened: list[QUrl] = []
+        self.tracker: Tracker = CirclingAnkleTracker()
+
+    def choose(self, parent: object) -> Path | None:
+        return self.clip
+
+    def click(self, frame: MatLike) -> dict[Point, Pixel] | None:
+        self.clicked_frames.append(frame)
+        return self.clicks
+
+    def track_with(self, side: Side) -> nullcontext[Tracker]:
+        return nullcontext(self.tracker)
+
+
+@pytest.fixture
+def data_dir(tmp_path: Path) -> Path:
+    directory = tmp_path / "BikeFit"
+    install_presets(directory / "presets")
+    return directory
+
+
+@pytest.fixture
+def storage(data_dir: Path) -> Iterator[Storage]:
+    with Storage(data_dir / "bikefit.db") as opened:
+        yield opened
+
+
+@pytest.fixture
+def fakes(tmp_path: Path) -> Fakes:
+    clip = tmp_path / "IMG_0001.MOV"
+    shutil.copy(FIXTURES / "hevc_240fps_dropped.mov", clip)
+    return Fakes(clip)
+
+
+def page_for(storage: Storage, data_dir: Path, fakes: Fakes) -> FitTestPage:
+    return FitTestPage(
+        storage,
+        data_dir,
+        choose=fakes.choose,
+        click=fakes.click,
+        track_with=fakes.track_with,
+        clock=lambda: NOW,
+        open_url=fakes.opened.append,
+    )
+
+
+def wait_idle(page: FitTestPage) -> None:
+    """Let the event loop run until background work has reported back."""
+    deadline = time.monotonic() + 20
+    while not page.import_button.isEnabled():
+        assert time.monotonic() < deadline, "background work never ended"
+        time.sleep(0.005)  # releases the GIL to the worker; QTest.qWait doesn't
+        QApplication.processEvents()
+
+
+def imported_and_calibrated(page: FitTestPage) -> None:
+    page.import_button.click()
+    wait_idle(page)
+    page.calibrate_button.click()
+
+
+def test_a_test_is_analyzed_saved_and_its_report_viewable(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-5, FR-37
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    assert page.wheelbase_mm.text() == "1067"
+    page.test_power_w.setValue(180)
+    page.measurements["stem_length_mm"].setText("100")
+    page.measurements["stem_angle_deg"].setText("-6")
+    page.saddle_model.setText("Fizik Argo")
+    page.notes.setPlainText("First test.")
+
+    imported_and_calibrated(page)
+    shown: list[int] = []
+    page.progress.valueChanged.connect(lambda value: shown.append(value) if value > 1 else None)
+    assert page.clip_label.text() == "IMG_0001.MOV: 240 fps, 2.0 s, 160 x 90"
+    assert page.calibration_label.text() == "Calibrated at 1.00 s: 13.338 mm/px."
+    page.analyze_button.click()
+    wait_idle(page)
+
+    assert page.status.text() == "Saved: 3 usable of 3 strokes."
+    ((test_id, test),) = storage.load_tests(bike_id).items()
+    assert test.created_at == NOW
+    assert test.clip_name == "IMG_0001.MOV"
+    assert test.setup == Setup(
+        test_power_w=180,
+        stem_length_mm=100,
+        stem_angle_deg=-6,
+        saddle_model="Fizik Argo",
+        notes="First test.",
+    )
+    assert test.calibration.points == CLICKS
+    assert test.calibration.wheelbase_mm == 1067
+    assert test.clip_file is not None
+    stored = data_dir / "clips" / test.clip_file
+    assert stored.read_bytes() == (FIXTURES / "hevc_240fps_dropped.mov").read_bytes()
+    analysis = storage.latest_analysis(test_id)
+    assert (analysis.tracker, analysis.usable_strokes) == (INFO, 3)
+    frames = read_clip(FIXTURES / "hevc_240fps_dropped.mov").frame_count
+    assert shown[-1] == frames  # every frame reported before the save
+    assert len(shown) > 100
+    assert page.tests.count() == 1
+    assert page.tests.currentItem().text() == "2026-12-14 09:30 · IMG_0001.MOV · 180 W"
+
+    page.report_button.click()
+
+    (url,) = fakes.opened
+    report = Path(url.toLocalFile())
+    assert report == data_dir / "reports" / f"test-{test_id}.html"
+    assert report.read_text(encoding="utf-8") == analysis.report_html
+    assert "<dt>Targets</dt><dd>gravel: " in analysis.report_html
+
+
+def test_a_new_test_starts_from_the_bikes_last_setup(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # AC-6
+    terravox = storage.add_bike(TERRAVOX)
+    road = storage.add_bike(Bike("Road", Side.RIGHT, "road-endurance", Geometry()))
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(185)
+    page.measurements["stem_length_mm"].setText("100")
+    page.measurements["stem_angle_deg"].setText("-6")
+    page.measurements["spacer_stack_mm"].setText("15")
+    page.measurements["crank_length_mm"].setText("172,5")
+    page.saddle_model.setText("Fizik Argo")
+    page.notes.setPlainText("Saddle up 2 mm.")
+    imported_and_calibrated(page)
+    page.analyze_button.click()
+    wait_idle(page)
+
+    page.bike.setCurrentIndex(page.bike.findData(road))
+    assert page.measurements["stem_length_mm"].text() == ""
+    assert (page.saddle_model.text(), page.notes.toPlainText()) == ("", "")
+    assert page.tests.count() == 0
+    page.bike.setCurrentIndex(page.bike.findData(terravox))
+
+    assert {name: box.text() for name, box in page.measurements.items()} == {
+        "stem_length_mm": "100",
+        "stem_angle_deg": "-6",
+        "spacer_stack_mm": "15",
+        "crank_length_mm": "172.5",
+    }
+    assert page.saddle_model.text() == "Fizik Argo"
+    assert page.notes.toPlainText() == "Saddle up 2 mm."
+    assert page.test_power_w.value() == 185
+
+
+def test_a_first_test_takes_its_power_from_the_profile(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    storage.add_bike(TERRAVOX)
+
+    page = page_for(storage, data_dir, fakes)
+
+    assert page.test_power_w.value() == 180
+
+
+def test_an_incomplete_setup_is_refused_before_analyzing(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    imported_and_calibrated(page)
+
+    page.analyze_button.click()
+
+    assert page.status.text() == "Not analyzed: test power is required."
+    page.test_power_w.setValue(180)
+    page.measurements["spacer_stack_mm"].setText("15 mm")
+    page.analyze_button.click()
+    assert page.status.text() == "Not analyzed: spacer stack must be a number, not '15 mm'."
+    assert page.import_button.isEnabled()
+    assert storage.load_tests(bike_id) == {}
+
+
+def test_analysis_waits_for_a_clip_and_a_calibration(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    assert not page.calibrate_button.isEnabled()
+    assert not page.analyze_button.isEnabled()
+
+    page.import_button.click()
+    wait_idle(page)
+    assert page.calibrate_button.isEnabled()
+    assert not page.analyze_button.isEnabled()
+
+    fakes.clicks = None
+    page.calibrate_button.click()
+    assert page.status.text() == "Calibration closed before saving; nothing changed."
+    assert not page.analyze_button.isEnabled()
+
+
+def test_calibration_needs_a_wheelbase(storage: Storage, data_dir: Path, fakes: Fakes) -> None:
+    storage.add_bike(Bike("No geometry", Side.LEFT, "gravel", Geometry()))
+    page = page_for(storage, data_dir, fakes)
+    page.import_button.click()
+    wait_idle(page)
+
+    page.calibrate_button.click()
+
+    assert page.status.text() == "Not calibrated: type the wheelbase from the bike's geometry."
+    assert fakes.clicked_frames == []
+    page.wheelbase_mm.setText("1.067")
+    page.calibrate_button.click()
+    assert page.status.text().startswith("Not calibrated: wheelbase: write 1067 without")
+
+
+def test_changing_bike_drops_the_calibration(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(TERRAVOX)
+    road = storage.add_bike(Bike("Road", Side.RIGHT, "road-endurance", Geometry(wheelbase_mm=990)))
+    page = page_for(storage, data_dir, fakes)
+    imported_and_calibrated(page)
+    assert page.analyze_button.isEnabled()
+
+    page.bike.setCurrentIndex(page.bike.findData(road))
+
+    assert page.wheelbase_mm.text() == "990"
+    assert page.calibration_label.text() == "Not calibrated."
+    assert not page.analyze_button.isEnabled()
+
+
+def test_a_clip_that_cant_be_read_says_why(
+    storage: Storage, data_dir: Path, fakes: Fakes, tmp_path: Path
+) -> None:
+    storage.add_bike(TERRAVOX)
+    fakes.clip = tmp_path / "notes.mov"
+    fakes.clip.write_text("not a video")
+    page = page_for(storage, data_dir, fakes)
+
+    page.import_button.click()
+    wait_idle(page)
+
+    assert page.status.text().startswith("Failed: ")
+    assert "not a readable video" in page.status.text()
+    assert page.clip_label.text() == "No clip imported."
+    assert not page.calibrate_button.isEnabled()
+
+
+def test_a_failed_analysis_saves_nothing(storage: Storage, data_dir: Path, fakes: Fakes) -> None:
+    bike_id = storage.add_bike(Bike("Track", Side.LEFT, "track", Geometry(wheelbase_mm=990)))
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(180)
+    imported_and_calibrated(page)
+
+    page.analyze_button.click()
+    wait_idle(page)
+
+    assert page.status.text().startswith("Failed: no preset named 'track'")
+    assert storage.load_tests(bike_id) == {}
+    assert not (data_dir / "clips").exists()
+    assert page.analyze_button.isEnabled()
+
+
+def test_a_test_that_cant_be_saved_leaves_no_stored_clip(
+    storage: Storage, data_dir: Path, fakes: Fakes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(180)
+    imported_and_calibrated(page)
+
+    def disk_full(*args: object) -> int:
+        raise StorageError("can't save the test: database or disk is full")
+
+    monkeypatch.setattr(storage, "add_test", disk_full)
+    page.analyze_button.click()
+    wait_idle(page)
+
+    assert page.status.text() == "Not saved: can't save the test: database or disk is full."
+    assert list((data_dir / "clips").iterdir()) == []
+
+
+class GatedTracker(CirclingAnkleTracker):
+    """Holds the first frame until released, so a test can look at the page mid-analysis."""
+
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def track(self, frame: MatLike, timestamp_s: float) -> Pose | None:
+        self.started.set()
+        assert self.release.wait(10), "never released"
+        return super().track(frame, timestamp_s)
+
+
+def test_the_page_stays_responsive_and_locked_while_analyzing(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(TERRAVOX)
+    gate = GatedTracker()
+    fakes.tracker = gate
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(180)
+    imported_and_calibrated(page)
+
+    page.analyze_button.click()
+
+    assert gate.started.wait(10)
+    assert page.status.text() == "Analyzing…"
+    for button in (page.import_button, page.calibrate_button, page.analyze_button):
+        assert not button.isEnabled()
+    assert not page.bike.isEnabled()
+    gate.release.set()
+    wait_idle(page)
+    assert page.status.text() == "Saved: 3 usable of 3 strokes."
+
+
+def test_bikes_added_elsewhere_appear_when_refreshed(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    page = page_for(storage, data_dir, fakes)
+    assert page.bike.count() == 0
+
+    storage.add_bike(TERRAVOX)
+    page.refresh_bikes()
+
+    assert page.bike.currentText() == "Terravox Evo"
+    assert page.wheelbase_mm.text() == "1067"
+
+
+def test_a_new_clip_needs_a_new_calibration(storage: Storage, data_dir: Path, fakes: Fakes) -> None:
+    storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    imported_and_calibrated(page)
+    assert page.analyze_button.isEnabled()
+
+    page.import_button.click()
+    wait_idle(page)
+
+    assert page.calibration_label.text() == "Not calibrated."
+    assert not page.analyze_button.isEnabled()
+
+
+def test_a_failed_recalibration_drops_the_old_one(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    imported_and_calibrated(page)
+
+    fakes.clicks = {**CLICKS, Point.FRONT_AXLE: CLICKS[Point.REAR_AXLE]}
+    page.calibrate_button.click()
+
+    assert page.status.text().startswith("Not calibrated: ")
+    assert page.calibration_label.text() == "Not calibrated."
+    assert not page.analyze_button.isEnabled()
+
+
+@pytest.mark.parametrize(("typed", "kept"), [("1067", True), ("1067,0", True), ("1070", False)])
+def test_changing_the_wheelbase_drops_a_calibration_made_with_another(
+    storage: Storage, data_dir: Path, fakes: Fakes, typed: str, kept: bool
+) -> None:  # FR-8
+    storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    imported_and_calibrated(page)
+
+    page.wheelbase_mm.setText(typed)
+
+    assert page.analyze_button.isEnabled() == kept
+    assert (page.calibration_label.text() == "Not calibrated.") != kept
+
+
+def test_every_offered_calibration_time_has_a_frame(
+    storage: Storage, data_dir: Path, fakes: Fakes, tmp_path: Path
+) -> None:
+    storage.add_bike(TERRAVOX)
+    fakes.clip = tmp_path / "short.mp4"
+    shutil.copy(FIXTURES / "h264_29.97fps.mp4", fakes.clip)
+    page = page_for(storage, data_dir, fakes)
+    page.import_button.click()
+    wait_idle(page)
+
+    for time_s in (page.frame_s.minimum(), page.frame_s.value(), page.frame_s.maximum()):
+        page.frame_s.setValue(time_s)
+        page.calibrate_button.click()
+        assert page.calibration_label.text().startswith("Calibrated at "), time_s
+
+
+def test_a_failed_import_stops_the_busy_indicator(
+    storage: Storage, data_dir: Path, fakes: Fakes, tmp_path: Path
+) -> None:
+    storage.add_bike(TERRAVOX)
+    fakes.clip = tmp_path / "notes.mov"
+    fakes.clip.write_text("not a video")
+    page = page_for(storage, data_dir, fakes)
+
+    page.import_button.click()
+    wait_idle(page)
+
+    assert (page.progress.minimum(), page.progress.maximum()) == (0, 1)
+
+
+def test_switching_tabs_keeps_typed_values_and_takes_up_edits_from_other_tabs(
+    storage: Storage, data_dir: Path, tmp_path: Path
+) -> None:
+    bike_id = storage.add_bike(Bike("Terravox Evo", Side.LEFT, "gravel", Geometry()))
+    window = MainWindow(storage, data_dir)
+    tabs = window.centralWidget()
+    assert isinstance(tabs, QTabWidget)
+    page = window.fit_test
+    page.measurements["stem_length_mm"].setText("100")
+    assert (page.wheelbase_mm.text(), page.test_power_w.value()) == ("", 0)
+
+    storage.update_bike(bike_id, TERRAVOX)  # as the Bikes tab would
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    storage.add_bike(Bike("Road", Side.RIGHT, "road-endurance", Geometry()))
+    tabs.setCurrentWidget(window.bikes)
+    tabs.setCurrentWidget(page)
+
+    assert page.bike.currentText() == "Terravox Evo"
+    assert [page.bike.itemText(i) for i in range(page.bike.count())] == ["Terravox Evo", "Road"]
+    assert page.measurements["stem_length_mm"].text() == "100"
+    assert (page.wheelbase_mm.text(), page.test_power_w.value()) == ("1067", 180)
+
+    page.wheelbase_mm.setText("1070")
+    page.test_power_w.setValue(200)
+    tabs.setCurrentWidget(window.profile)
+    tabs.setCurrentWidget(page)
+    assert (page.wheelbase_mm.text(), page.test_power_w.value()) == ("1070", 200)

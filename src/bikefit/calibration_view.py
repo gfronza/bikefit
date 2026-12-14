@@ -2,8 +2,17 @@ from typing import override
 
 import cv2
 from cv2.typing import MatLike
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QPainter, QPaintEvent, QPen
+from PySide6.QtCore import QEventLoop, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import (
+    QCloseEvent,
+    QColor,
+    QImage,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPen,
+)
 from PySide6.QtWidgets import QApplication, QWidget
 
 from bikefit.calibration import Pixel, Point
@@ -15,6 +24,8 @@ MARKER = QColor(255, 40, 200)  # magenta: rare on bikes and rooms
 
 class CalibrationView(QWidget):
     """Shows a still frame and collects the six calibration clicks in `Point` order."""
+
+    closed = Signal()
 
     def __init__(self, frame: MatLike, max_size: tuple[int, int] = (1280, 760)) -> None:
         super().__init__()
@@ -59,6 +70,11 @@ class CalibrationView(QWidget):
             self.close()
 
     @override
+    def closeEvent(self, event: QCloseEvent) -> None:
+        super().closeEvent(event)
+        self.closed.emit()
+
+    @override
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         image_height = self.height() - PROMPT_HEIGHT
@@ -83,9 +99,15 @@ class CalibrationView(QWidget):
 def click_points(
     frame: MatLike, max_size: tuple[int, int] = (1280, 760)
 ) -> dict[Point, Pixel] | None:
-    """Open the calibration window and wait; None if it's closed before saving."""
-    app = QApplication.instance() or QApplication([])
+    """Open the calibration window and wait; None if it's closed before saving.
+
+    Waits in its own event loop, so it works from the command line and from inside the app.
+    """
+    _app = QApplication.instance() or QApplication([])  # a widget needs one; keep it alive
     view = CalibrationView(frame, max_size)
+    view.setWindowModality(Qt.WindowModality.ApplicationModal)
+    waiting = QEventLoop()
+    view.closed.connect(waiting.quit)
     view.show()
-    app.exec()
+    waiting.exec()
     return view.points()

@@ -79,23 +79,36 @@ def calibration_path(clip_path: Path) -> Path:
     return clip_path.with_suffix(".calibration.json")
 
 
-def save_calibration(calibration: Calibration, path: Path) -> None:
+def calibration_to_json(calibration: Calibration) -> str:
     data = {
         "wheelbase_mm": calibration.wheelbase_mm,
         "frame_s": calibration.frame_s,
         "points": {point.name.lower(): list(xy) for point, xy in calibration.points.items()},
     }
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return json.dumps(data, indent=2) + "\n"
 
 
-def load_calibration(path: Path) -> Calibration:
+def calibration_from_json(text: str, source: str) -> Calibration:
+    """Parse `calibration_to_json` output; `source` names where it came from in errors."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(text)
         points = {
             Point[name.upper()]: (float(xy[0]), float(xy[1])) for name, xy in data["points"].items()
         }
         return Calibration(
             points=points, wheelbase_mm=float(data["wheelbase_mm"]), frame_s=float(data["frame_s"])
         )
-    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as err:
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as err:
+        raise CalibrationError(f"{source} is not a usable calibration: {err}") from err
+
+
+def save_calibration(calibration: Calibration, path: Path) -> None:
+    path.write_text(calibration_to_json(calibration), encoding="utf-8")
+
+
+def load_calibration(path: Path) -> Calibration:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError) as err:
         raise CalibrationError(f"{path.name} is not a usable calibration: {err}") from err
+    return calibration_from_json(text, path.name)

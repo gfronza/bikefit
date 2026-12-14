@@ -1,4 +1,3 @@
-import re
 import sys
 from dataclasses import fields
 from pathlib import Path
@@ -23,7 +22,9 @@ from PySide6.QtWidgets import (
 )
 
 from bikefit.bike import GEOMETRY_LABELS, Bike, Geometry
-from bikefit.errors import BikeError, BikefitError
+from bikefit.errors import BikefitError
+from bikefit.fit_test_page import FitTestPage
+from bikefit.forms import parse_number
 from bikefit.presets import install_presets
 from bikefit.profile import Discipline, Profile
 from bikefit.storage import DEFAULT_PATH, Storage
@@ -159,7 +160,7 @@ class BikesPage(QWidget):
                 preset=self.preset.currentData() or "",
                 geometry=Geometry(
                     **{
-                        name: _number(box.text(), name)
+                        name: parse_number(box.text(), GEOMETRY_LABELS[name])
                         for name, box in self.geometry_fields.items()
                     }
                 ),
@@ -202,34 +203,19 @@ class BikesPage(QWidget):
         self.status.clear()
 
 
-# "1.067" is 1067 in a pt-BR table but 1.067 elsewhere; no geometry value needs 3 decimals.
-THOUSANDS = re.compile(r"\d{1,3}([.,]\d{3})+")
-
-
-def _number(text: str, field: str) -> float | None:
-    """A typed geometry value; a decimal comma is accepted, as many geometry tables use one."""
-    if not (text := text.strip()):
-        return None
-    if THOUSANDS.fullmatch(text):
-        raise BikeError(
-            f"{GEOMETRY_LABELS[field]}: write {text.replace(',', '').replace('.', '')}"
-            f" without a thousands separator, not {text!r}"
-        )
-    try:
-        return float(text.replace(",", "."))
-    except ValueError as err:
-        raise BikeError(f"{GEOMETRY_LABELS[field]} must be a number, not {text!r}") from err
-
-
 class MainWindow(QMainWindow):
-    def __init__(self, storage: Storage, presets_dir: Path) -> None:
+    def __init__(self, storage: Storage, data_dir: Path) -> None:
         super().__init__()
         self.setWindowTitle("BikeFit")
         self.profile = ProfilePage(storage)
-        self.bikes = BikesPage(storage, presets_dir)
+        self.bikes = BikesPage(storage, data_dir / "presets")
+        self.fit_test = FitTestPage(storage, data_dir)
         tabs = QTabWidget()
         tabs.addTab(self.profile, "Profile")
         tabs.addTab(self.bikes, "Bikes")
+        tabs.addTab(self.fit_test, "Test")
+        # Bikes and the profile may have changed on another tab.
+        tabs.currentChanged.connect(self.fit_test.refresh_bikes)
         self.setCentralWidget(tabs)
 
 
@@ -237,12 +223,11 @@ def main(data_path: Path = DEFAULT_PATH) -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     try:
         storage = Storage(data_path)
-        presets_dir = data_path.parent / "presets"
-        install_presets(presets_dir)
+        install_presets(data_path.parent / "presets")
     except BikefitError as err:
         print(f"bikefit: {err}", file=sys.stderr)
         return 1
     with storage:
-        window = MainWindow(storage, presets_dir)
+        window = MainWindow(storage, data_path.parent)
         window.show()
         return app.exec()

@@ -24,3 +24,11 @@ class PresetError(BikefitError):
 
 class BikeError(BikefitError):
     """A bike or its geometry is incomplete or out of range."""
+
+
+class SetupError(BikefitError):
+    """A test's setup snapshot is incomplete or out of range."""
+
+
+class FormError(BikefitError):
+    """A typed value can't be read as what its field needs."""

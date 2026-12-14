@@ -1,5 +1,5 @@
 import itertools
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 import cv2
@@ -66,8 +66,13 @@ class Analysis:
         return len(self.usable) < MIN_USABLE_STROKES
 
 
-def analyze(clip: Clip, tracker: Tracker) -> Analysis:
-    """Track the rider, split pedal strokes, measure each, and keep skeleton frames."""
+def analyze(
+    clip: Clip, tracker: Tracker, progress: Callable[[int, int], None] | None = None
+) -> Analysis:
+    """Track the rider, split pedal strokes, measure each, and keep skeleton frames.
+
+    `progress`, if given, is called with (frames tracked, frame count) after each frame.
+    """
     last = clip.frame_count - 1
     sample_at = {round(i * last / (SAMPLE_COUNT - 1)) for i in range(SAMPLE_COUNT)}
     poses: list[Pose | None] = []
@@ -79,6 +84,8 @@ def analyze(clip: Clip, tracker: Tracker) -> Analysis:
         poses.append(pose)
         if index in sample_at:
             samples.append(SampleFrame(timestamp_s, _sample_jpeg(frame, pose, clip)))
+        if progress is not None:
+            progress(index + 1, clip.frame_count)
     strokes = detect_strokes(clip.timestamps_s, poses)
     usable: list[MeasuredStroke] = []
     key_frames: list[KeyFrames] = []

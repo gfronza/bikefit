@@ -1,0 +1,405 @@
+import math
+import threading
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from typing import cast
+
+from cv2.typing import MatLike
+from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from bikefit.calibration import Calibration, Pixel, Point
+from bikefit.calibration_view import click_points
+from bikefit.errors import BikefitError, FormError, StorageError
+from bikefit.fit_test import (
+    AnalysisRecord,
+    FitTest,
+    Progress,
+    Setup,
+    TrackerFactory,
+    analyze_for_test,
+    store_clip,
+)
+from bikefit.forms import parse_number
+from bikefit.mediapipe_tracker import MediaPipeTracker
+from bikefit.storage import Storage
+from bikefit.video import Clip, frame_at, read_clip
+
+type ClipChooser = Callable[[QWidget], Path | None]
+type PointClicker = Callable[[MatLike], dict[Point, Pixel] | None]
+
+# The manual setup fields typed as measurements (FR-5), with their labels.
+MEASUREMENTS = {
+    "stem_length_mm": "stem length (mm)",
+    "stem_angle_deg": "stem angle (°)",
+    "spacer_stack_mm": "spacer stack (mm)",
+    "crank_length_mm": "crank length (mm)",
+}
+
+
+def choose_clip(parent: QWidget) -> Path | None:
+    path, _ = QFileDialog.getOpenFileName(
+        parent, "Import a clip", "", "Video (*.mov *.MOV *.mp4 *.MP4)"
+    )
+    return Path(path) if path else None
+
+
+def now() -> datetime:
+    return datetime.now().astimezone()
+
+
+class _Job(QObject):
+    """Runs slow work off the UI thread; its signals are delivered on the UI thread."""
+
+    progressed = Signal(int, int)
+    succeeded = Signal(object)
+    failed = Signal(str)
+
+    def start(self, work: Callable[[Progress], object]) -> None:
+        threading.Thread(target=self._run, args=(work,), daemon=True).start()
+
+    def _run(self, work: Callable[[Progress], object]) -> None:
+        try:
+            result = work(self.progressed.emit)
+        except BikefitError as err:
+            self.failed.emit(str(err))
+            return
+        except Exception as err:
+            self.failed.emit(f"unexpected {type(err).__name__}: {err}")
+            raise  # the thread's excepthook prints the traceback
+        self.succeeded.emit(result)
+
+
+class FitTestPage(QWidget):
+    """Import a clip into a bike, calibrate, analyze and save the test (FR-5, FR-6, FR-37)."""
+
+    def __init__(
+        self,
+        storage: Storage,
+        data_dir: Path,
+        choose: ClipChooser = choose_clip,
+        click: PointClicker = click_points,
+        track_with: TrackerFactory = MediaPipeTracker,
+        clock: Callable[[], datetime] = now,
+        open_url: Callable[[QUrl], object] = QDesktopServices.openUrl,
+    ) -> None:
+        super().__init__()
+        self._storage = storage
+        self._data_dir = data_dir
+        self._choose = choose
+        self._click = click
+        self._track_with = track_with
+        self._clock = clock
+        self._open_url = open_url
+        self._clip: Clip | None = None
+        self._calibration: Calibration | None = None
+        self._job: _Job | None = None
+        # What the page last filled in itself, so a refresh never overwrites the rider's typing.
+        self._prefilled_wheelbase = ""
+        self._prefilled_power = 0
+
+        self.bike = QComboBox()
+        self.import_button = QPushButton("Import clip…")
+        self.clip_label = QLabel("No clip imported.")
+        self.test_power_w = QSpinBox()
+        self.test_power_w.setRange(0, 2000)
+        self.test_power_w.setSuffix(" W")
+        self.test_power_w.setSpecialValueText("not set")
+        self.measurements = {name: QLineEdit() for name in MEASUREMENTS}
+        self.saddle_model = QLineEdit()
+        self.notes = QPlainTextEdit()
+        self.wheelbase_mm = QLineEdit()
+        self.frame_s = QDoubleSpinBox()
+        self.frame_s.setSuffix(" s")
+        self.frame_s.setValue(1.0)
+        self.calibrate_button = QPushButton("Calibrate…")
+        self.calibration_label = QLabel("Not calibrated.")
+        self.calibration_label.setWordWrap(True)
+        self.analyze_button = QPushButton("Analyze and save")
+        self.progress = QProgressBar()
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.tests = QListWidget()
+        self.report_button = QPushButton("View report")
+
+        form = QFormLayout()
+        form.addRow("Bike", self.bike)
+        form.addRow(self.import_button, self.clip_label)
+        form.addRow("Test power", self.test_power_w)
+        for name, box in self.measurements.items():
+            label = MEASUREMENTS[name]
+            form.addRow(f"{label[0].upper()}{label[1:]}", box)
+        form.addRow("Saddle model", self.saddle_model)
+        form.addRow("Notes", self.notes)
+        form.addRow("Wheelbase (mm)", self.wheelbase_mm)
+        form.addRow("Calibration frame at", self.frame_s)
+        form.addRow(self.calibrate_button, self.calibration_label)
+        form.addRow(self.analyze_button, self.progress)
+        form.addRow(self.status)
+        history = QVBoxLayout()
+        history.addWidget(QLabel("Tests of this bike"))
+        history.addWidget(self.tests)
+        history.addWidget(self.report_button)
+        layout = QHBoxLayout(self)
+        layout.addLayout(form, stretch=1)
+        layout.addLayout(history)
+
+        self.bike.currentIndexChanged.connect(self._bike_changed)
+        self.import_button.clicked.connect(self.import_clip)
+        self.calibrate_button.clicked.connect(self.calibrate)
+        self.analyze_button.clicked.connect(self.analyze_and_save)
+        self.report_button.clicked.connect(self.view_report)
+        self.tests.currentItemChanged.connect(self._update_buttons)
+        self.wheelbase_mm.textChanged.connect(self._wheelbase_changed)
+        self.refresh_bikes()
+        self._update_buttons()
+
+    def refresh_bikes(self) -> None:
+        """Re-read the bikes, keeping the chosen one if it still exists."""
+        chosen = self.bike.currentData()
+        self.bike.blockSignals(True)
+        self.bike.clear()
+        for bike_id, bike in self._storage.load_bikes().items():
+            self.bike.addItem(bike.name, bike_id)
+        self.bike.setCurrentIndex(max(0, self.bike.findData(chosen)))
+        self.bike.blockSignals(False)
+        if self.bike.currentData() != chosen:
+            self._bike_changed()
+        elif chosen is not None:
+            self._update_prefill(chosen)
+        self._update_buttons()
+
+    def import_clip(self) -> None:
+        if (path := self._choose(self)) is None:
+            return
+        self._clip = None
+        self._drop_calibration()
+        self.clip_label.setText(f"Reading {path.name}…")
+        self._run(lambda progress: read_clip(path), self._clip_read)
+
+    def calibrate(self) -> None:
+        assert self._clip is not None, "the button needs a clip"
+        try:
+            wheelbase_mm = parse_number(self.wheelbase_mm.text(), "wheelbase")
+            if wheelbase_mm is None:
+                raise FormError("type the wheelbase from the bike's geometry")
+            frame_s, frame = frame_at(self._clip, self.frame_s.value())
+            if (points := self._click(frame)) is None:
+                self.status.setText("Calibration closed before saving; nothing changed.")
+                return
+            self._calibration = Calibration(points, wheelbase_mm, frame_s)
+        except BikefitError as err:
+            self._drop_calibration()
+            self.status.setText(f"Not calibrated: {err}.")
+            return
+        warning = self._calibration.level_warning
+        self.calibration_label.setText(
+            f"Calibrated at {frame_s:.2f} s: {self._calibration.mm_per_px:.3f} mm/px."
+            + ("" if warning is None else f" {warning}")
+        )
+        self.status.clear()
+        self._update_buttons()
+
+    def analyze_and_save(self) -> None:
+        clip, calibration, bike_id = self._clip, self._calibration, self.bike.currentData()
+        assert clip is not None and calibration is not None and bike_id is not None
+        try:
+            setup = self._setup()
+        except BikefitError as err:
+            self.status.setText(f"Not analyzed: {err}.")
+            return
+        bike = self._storage.load_bikes()[bike_id]
+        created_at = self._clock()
+
+        def work(progress: Progress) -> tuple[AnalysisRecord, str]:
+            record = analyze_for_test(
+                clip,
+                bike.side,
+                bike.preset,
+                calibration,
+                self._data_dir / "presets",
+                self._track_with,
+                self._clock,
+                progress,
+            )
+            return record, store_clip(clip.path, self._data_dir / "clips")
+
+        def save(result: object) -> None:
+            record, clip_file = cast(tuple[AnalysisRecord, str], result)
+            test = FitTest(bike_id, created_at, clip.path.name, clip_file, setup, calibration)
+            try:
+                test_id = self._storage.add_test(test, record)
+            except StorageError as err:
+                (self._data_dir / "clips" / clip_file).unlink()
+                self.status.setText(f"Not saved: {err}.")
+                return
+            self._list_tests(select=test_id)
+            self.status.setText(
+                f"Saved: {record.usable_strokes} usable of {record.detected_strokes} strokes."
+            )
+
+        self.status.setText("Analyzing…")
+        self._run(work, save)
+
+    def view_report(self) -> None:
+        item = self.tests.currentItem()
+        assert item is not None, "the button needs a test"
+        test_id = item.data(Qt.ItemDataRole.UserRole)
+        html = self._storage.latest_analysis(test_id).report_html
+        reports = self._data_dir / "reports"
+        reports.mkdir(parents=True, exist_ok=True)
+        path = reports / f"test-{test_id}.html"
+        path.write_text(html, encoding="utf-8")
+        self._open_url(QUrl.fromLocalFile(str(path)))
+
+    def _setup(self) -> Setup:
+        values = {
+            name: parse_number(box.text(), MEASUREMENTS[name].split(" (")[0])
+            for name, box in self.measurements.items()
+        }
+        return Setup(
+            test_power_w=self.test_power_w.value(),
+            saddle_model=self.saddle_model.text().strip(),
+            notes=self.notes.toPlainText(),
+            **values,
+        )
+
+    def _show_setup(self, setup: Setup | None) -> None:
+        for name, box in self.measurements.items():
+            value = None if setup is None else getattr(setup, name)
+            box.setText("" if value is None else f"{value:g}")
+        self.saddle_model.setText("" if setup is None else setup.saddle_model)
+        self.notes.setPlainText("" if setup is None else setup.notes)
+
+    def _bike_changed(self) -> None:
+        bike_id = self.bike.currentData()
+        # The calibration's scale came from the previous bike's wheelbase.
+        self._drop_calibration()
+        self._show_setup(None if bike_id is None else self._storage.last_setup(bike_id))  # FR-6
+        self._prefilled_wheelbase, self._prefilled_power = self._prefill_for(bike_id)
+        self.wheelbase_mm.setText(self._prefilled_wheelbase)
+        self.test_power_w.setValue(self._prefilled_power)
+        self._list_tests()
+
+    def _prefill_for(self, bike_id: int | None) -> tuple[str, int]:
+        """The wheelbase text and test power a new test of this bike starts from."""
+        if bike_id is None:
+            return "", 0
+        wheelbase = self._storage.load_bikes()[bike_id].geometry.wheelbase_mm
+        if (last := self._storage.last_setup(bike_id)) is not None:
+            power = last.test_power_w
+        else:
+            profile = self._storage.load_profile()
+            power = 0 if profile is None else profile.test_power_w
+        return ("" if wheelbase is None else f"{wheelbase:g}"), power
+
+    def _update_prefill(self, bike_id: int) -> None:
+        """Take up geometry or profile edits made on another tab, unless the rider typed over
+        the values this page filled in."""
+        wheelbase, power = self._prefill_for(bike_id)
+        if self.wheelbase_mm.text() == self._prefilled_wheelbase:
+            self.wheelbase_mm.setText(wheelbase)
+        if self.test_power_w.value() == self._prefilled_power:
+            self.test_power_w.setValue(power)
+        self._prefilled_wheelbase, self._prefilled_power = wheelbase, power
+
+    def _wheelbase_changed(self, text: str) -> None:
+        if self._calibration is None:
+            return
+        try:
+            unchanged = parse_number(text, "wheelbase") == self._calibration.wheelbase_mm
+        except BikefitError:
+            unchanged = False
+        if not unchanged:  # the calibration's scale came from the old wheelbase (FR-8)
+            self._drop_calibration()
+
+    def _drop_calibration(self) -> None:
+        self._calibration = None
+        self.calibration_label.setText("Not calibrated.")
+        self._update_buttons()
+
+    def _clip_read(self, result: object) -> None:
+        assert isinstance(result, Clip)
+        self._clip = result
+        self.clip_label.setText(
+            f"{result.path.name}: {result.fps:g} fps, {result.duration_s:.1f} s,"
+            f" {result.width} x {result.height}"
+        )
+        # Two decimals shown; round inwards so both ends are frames frame_at can find.
+        first, last = result.timestamps_s[0], result.timestamps_s[-1]
+        self.frame_s.setRange(math.ceil(first * 100) / 100, math.floor(last * 100) / 100)
+        self.frame_s.setValue(1.0)
+        self.status.clear()
+
+    def _list_tests(self, select: int | None = None) -> None:
+        self.tests.clear()
+        bike_id = self.bike.currentData()
+        tests = {} if bike_id is None else self._storage.load_tests(bike_id)
+        for test_id, test in tests.items():
+            item = QListWidgetItem(
+                f"{test.created_at:%Y-%m-%d %H:%M} · {test.clip_name} · {test.setup.test_power_w} W"
+            )
+            item.setData(Qt.ItemDataRole.UserRole, test_id)
+            self.tests.addItem(item)
+            if test_id == select:
+                self.tests.setCurrentItem(item)
+        self._update_buttons()
+
+    def _run(self, work: Callable[[Progress], object], done: Callable[[object], None]) -> None:
+        job = _Job()
+        job.progressed.connect(self._progressed)
+        job.succeeded.connect(lambda result: self._finish(done, result))
+        job.failed.connect(self._failed)
+        self._job = job  # keep it alive until it reports back
+        self.progress.setRange(0, 0)  # busy until the first progress report
+        self._update_buttons()
+        job.start(work)
+
+    def _progressed(self, done: int, total: int) -> None:
+        self.progress.setRange(0, total)
+        self.progress.setValue(done)
+
+    def _finish(self, done: Callable[[object], None], result: object) -> None:
+        self._job = None
+        self.progress.setRange(0, 1)
+        self.progress.setValue(1)
+        done(result)
+        self._update_buttons()
+
+    def _failed(self, message: str) -> None:
+        self._job = None
+        self.progress.setRange(0, 1)
+        self.progress.reset()
+        if self._clip is None:
+            self.clip_label.setText("No clip imported.")
+        self.status.setText(f"Failed: {message}.")
+        self._update_buttons()
+
+    def _update_buttons(self) -> None:
+        idle = self._job is None
+        has_bike = self.bike.currentData() is not None
+        self.bike.setEnabled(idle)
+        self.import_button.setEnabled(idle)
+        self.calibrate_button.setEnabled(idle and self._clip is not None)
+        self.analyze_button.setEnabled(
+            idle and has_bike and self._clip is not None and self._calibration is not None
+        )
+        self.report_button.setEnabled(self.tests.currentItem() is not None)

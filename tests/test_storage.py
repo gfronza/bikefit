@@ -1,14 +1,19 @@
+import dataclasses
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from bikefit import storage
 from bikefit.bike import Bike, Geometry
+from bikefit.calibration import Calibration, Point
 from bikefit.errors import ProfileError, StorageError
+from bikefit.fit_test import AnalysisRecord, FitTest, Setup
+from bikefit.metrics import Metric, Summary
 from bikefit.profile import Discipline, Profile
 from bikefit.storage import Storage
-from bikefit.tracking import Side
+from bikefit.tracking import Side, TrackerInfo
 
 PROFILE = Profile(
     height_mm=1700,
@@ -182,3 +187,99 @@ def test_a_failed_bike_save_raises_instead_of_passing_silently(tmp_path: Path) -
             read_only.add_bike(ROAD)
         with pytest.raises(StorageError, match="can't save Road: attempt to write a readonly"):
             read_only.update_bike(terravox, ROAD)
+
+
+CALIBRATION = Calibration(
+    points={point: (10.0 * i, 50.5) for i, point in enumerate(Point)},
+    wheelbase_mm=1067,
+    frame_s=1.25,
+)
+SETUP = Setup(
+    test_power_w=180,
+    stem_length_mm=100,
+    stem_angle_deg=-6,
+    spacer_stack_mm=15,
+    crank_length_mm=172.5,
+    saddle_model="Fizik Argo",
+    notes="New cleats.",
+)
+ANALYSIS = AnalysisRecord(
+    created_at=datetime(2026, 12, 14, 9, 35, tzinfo=UTC),
+    tracker=TrackerInfo("mediapipe", "heavy", "1.4.0", {"side": "left"}),
+    detected_strokes=57,
+    usable_strokes=47,
+    cadence_rpm=65.8,
+    metrics={Metric.KNEE_BDC: Summary(154.5, 2.9), Metric.ANKLE_RANGE: Summary(28.2, 3.3)},
+    report_html="<!DOCTYPE html><p>report</p>",
+)
+
+
+def a_test(bike_id: int, setup: Setup = SETUP, clip_file: str | None = "abc.mov") -> FitTest:
+    return FitTest(
+        bike_id=bike_id,
+        created_at=datetime(2026, 12, 14, 9, 30, tzinfo=UTC),
+        clip_name="IMG_3069.MOV",
+        clip_file=clip_file,
+        setup=setup,
+        calibration=CALIBRATION,
+    )
+
+
+def test_a_test_and_its_analysis_survive_reopening_the_database(tmp_path: Path) -> None:
+    path = tmp_path / "bikefit.db"
+    with Storage(path) as storage:
+        bike = storage.add_bike(TERRAVOX)
+        test_id = storage.add_test(a_test(bike), ANALYSIS)
+
+    with Storage(path) as storage:
+        assert storage.load_tests(bike) == {test_id: a_test(bike)}
+        assert storage.latest_analysis(test_id) == ANALYSIS
+
+
+def test_a_test_without_usable_strokes_or_a_stored_clip_round_trips(tmp_path: Path) -> None:
+    with Storage(tmp_path / "bikefit.db") as storage:
+        bike = storage.add_bike(TERRAVOX)
+        bare = Setup(test_power_w=200)
+        nothing = AnalysisRecord(
+            ANALYSIS.created_at, ANALYSIS.tracker, 3, 0, None, {}, "<p>none</p>"
+        )
+        test_id = storage.add_test(a_test(bike, bare, clip_file=None), nothing)
+
+        assert storage.load_tests(bike) == {test_id: a_test(bike, bare, clip_file=None)}
+        assert storage.latest_analysis(test_id) == nothing
+
+
+def test_the_next_test_starts_from_the_same_bikes_last_setup(tmp_path: Path) -> None:  # AC-6
+    with Storage(tmp_path / "bikefit.db") as storage:
+        terravox = storage.add_bike(TERRAVOX)
+        road = storage.add_bike(ROAD)
+        assert storage.last_setup(terravox) is None
+        storage.add_test(a_test(terravox, Setup(180, stem_length_mm=90)), ANALYSIS)
+        storage.add_test(a_test(terravox, Setup(185, stem_length_mm=100)), ANALYSIS)
+        storage.add_test(a_test(road, Setup(200, stem_length_mm=120)), ANALYSIS)
+
+        assert storage.last_setup(terravox) == Setup(185, stem_length_mm=100)
+        assert storage.last_setup(road) == Setup(200, stem_length_mm=120)
+        assert list(storage.load_tests(terravox)) == [1, 2]
+
+
+def test_a_test_whose_analysis_fails_to_save_leaves_nothing_behind(tmp_path: Path) -> None:
+    not_json = TrackerInfo("x", "y", "z", {"side": object()})  # type: ignore[dict-item]  # on purpose
+    unsavable = dataclasses.replace(ANALYSIS, tracker=not_json)
+    with Storage(tmp_path / "bikefit.db") as storage:
+        bike = storage.add_bike(TERRAVOX)
+
+        with pytest.raises(TypeError):
+            storage.add_test(a_test(bike), unsavable)
+
+        assert storage.load_tests(bike) == {}
+
+
+def test_a_failed_test_save_raises_instead_of_passing_silently(tmp_path: Path) -> None:
+    path = tmp_path / "bikefit.db"
+    with Storage(path) as writable:
+        bike = writable.add_bike(TERRAVOX)
+    path.chmod(0o444)
+
+    with Storage(path) as read_only, pytest.raises(StorageError, match="can't save the test"):
+        read_only.add_test(a_test(bike), ANALYSIS)
