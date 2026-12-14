@@ -1,4 +1,3 @@
-import math
 import shutil
 import uuid
 from collections.abc import Callable, Mapping
@@ -10,53 +9,19 @@ from pathlib import Path
 from bikefit.analysis import analyze
 from bikefit.bike import Bike
 from bikefit.calibration import Calibration
-from bikefit.errors import SetupError, StorageError
+from bikefit.comparison import PreviousTest
+from bikefit.errors import StorageError
 from bikefit.metrics import Metric, Summary, summarize
 from bikefit.presets import load_preset
 from bikefit.profile import Profile
 from bikefit.report import render_report
+from bikefit.setup_snapshot import Setup
 from bikefit.strokes import median_cadence_rpm
 from bikefit.tracking import Side, Tracker, TrackerInfo
 from bikefit.video import Clip
 
 type TrackerFactory = Callable[[Side], AbstractContextManager[Tracker]]
 type Progress = Callable[[int, int], None]
-
-
-@dataclass(frozen=True, slots=True)
-class Setup:
-    """The manual fields of a test's setup snapshot (FR-5); None means not recorded.
-
-    The measured fields (saddle height, setback, reach, drop) come from calibration clicks.
-    """
-
-    test_power_w: int
-    """The ERG target the trainer held during capture."""
-    stem_length_mm: float | None = None
-    stem_angle_deg: float | None = None
-    """Negative for a stem angled down."""
-    spacer_stack_mm: float | None = None
-    crank_length_mm: float | None = None
-    saddle_model: str = ""
-    notes: str = ""
-
-    def __post_init__(self) -> None:
-        if self.test_power_w <= 0:
-            raise SetupError("test power is required")
-        for label, value in (
-            ("stem length", self.stem_length_mm),
-            ("crank length", self.crank_length_mm),
-        ):
-            if value is not None and not (math.isfinite(value) and value > 0):
-                raise SetupError(f"{label} must be above 0 mm")
-        if self.spacer_stack_mm is not None and not (
-            math.isfinite(self.spacer_stack_mm) and self.spacer_stack_mm >= 0
-        ):
-            raise SetupError("spacer stack can't be negative")
-        if self.stem_angle_deg is not None and not (
-            math.isfinite(self.stem_angle_deg) and -90 < self.stem_angle_deg < 90
-        ):
-            raise SetupError("stem angle must be between -90 and 90°")
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,13 +57,14 @@ def analyze_for_test(
     setup: Setup,
     calibration: Calibration,
     profile: Profile | None,
+    previous: PreviousTest | None,
     presets_dir: Path,
     track_with: TrackerFactory,
     now: Callable[[], datetime],
     progress: Progress | None = None,
 ) -> AnalysisRecord:
     """Analyze a clip and render its report against the bike's preset and the rider's
-    profile as they are now."""
+    profile as they are now, compared with the bike's previous test if there is one."""
     preset = load_preset(presets_dir, bike.preset)
     with track_with(bike.side) as tracker:
         analysis = analyze(clip, tracker, progress)
@@ -112,7 +78,9 @@ def analyze_for_test(
         usable_strokes=len(analysis.usable),
         cadence_rpm=cadence,
         metrics=summarize(per_stroke) if per_stroke else {},
-        report_html=render_report(clip, analysis, calibration, preset, flags),
+        report_html=render_report(
+            clip, analysis, calibration, preset, flags, setup=setup, previous=previous
+        ),
     )
 
 

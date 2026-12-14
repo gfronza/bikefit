@@ -9,9 +9,10 @@ from bikefit import storage
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import Calibration, Point
 from bikefit.errors import ProfileError, StorageError
-from bikefit.fit_test import AnalysisRecord, FitTest, Setup
+from bikefit.fit_test import AnalysisRecord, FitTest
 from bikefit.metrics import Metric, Summary
 from bikefit.profile import Discipline, Profile
+from bikefit.setup_snapshot import Setup
 from bikefit.storage import Storage
 from bikefit.tracking import Side, TrackerInfo
 

@@ -10,10 +10,11 @@ from test_analysis import FIXTURES, INFO, CirclingAnkleTracker
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import Calibration, Point
 from bikefit.errors import SetupError, StorageError
-from bikefit.fit_test import Setup, analyze_for_test, profile_flags, store_clip
+from bikefit.fit_test import analyze_for_test, profile_flags, store_clip
 from bikefit.metrics import Metric
 from bikefit.presets import install_presets
 from bikefit.profile import Discipline, Profile
+from bikefit.setup_snapshot import Setup
 from bikefit.tracking import Side
 from bikefit.video import read_clip
 
@@ -59,6 +60,7 @@ def test_analyzes_a_clip_against_the_bikes_preset(tmp_path: Path) -> None:
         Setup(test_power_w=200),
         CALIBRATION,
         PROFILE,
+        None,
         tmp_path,
         track_with=lambda side: nullcontext(CirclingAnkleTracker()),
         now=lambda: NOW,
@@ -92,6 +94,7 @@ def test_a_clip_without_usable_strokes_has_no_metrics(tmp_path: Path) -> None:
         BIKE,
         Setup(test_power_w=180),
         CALIBRATION,
+        None,
         None,
         tmp_path,
         track_with=lambda side: nullcontext(Nobody()),

@@ -16,10 +16,11 @@ from bikefit.app import MainWindow
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import Pixel, Point
 from bikefit.errors import StorageError
-from bikefit.fit_test import Setup
 from bikefit.fit_test_page import FitTestPage
+from bikefit.metrics import Metric
 from bikefit.presets import install_presets
 from bikefit.profile import Discipline, Profile
+from bikefit.setup_snapshot import Setup
 from bikefit.storage import Storage
 from bikefit.tracking import Pose, Side, Tracker
 from bikefit.video import read_clip
@@ -482,3 +483,42 @@ def test_the_saved_report_flags_power_and_cadence_off_the_profile(
     report = storage.latest_analysis(test_id).report_html
     assert "Test power 200 W is more than 5 W off your standard 180 W" in report
     assert "Cadence 120 rpm is more than 5 rpm off your 90 rpm target" in report
+
+
+def test_a_second_test_is_compared_with_the_first(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-26
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.test_power_w.setValue(180)
+    page.measurements["stem_length_mm"].setText("100")
+    imported_and_calibrated(page)
+    page.analyze_button.click()
+    wait_idle(page)
+
+    page.measurements["stem_length_mm"].setText("90")
+    page.measurements["spacer_stack_mm"].setText("10")
+    page.analyze_button.click()
+    wait_idle(page)
+
+    page.measurements["spacer_stack_mm"].setText("5")
+    page.analyze_button.click()
+    wait_idle(page)
+
+    first, second, third = (
+        storage.latest_analysis(i).report_html for i in storage.load_tests(bike_id)
+    )
+    assert "Since the previous test" not in first
+    (first_id, *_) = storage.load_tests(bike_id)
+    knee = storage.latest_analysis(first_id).metrics[Metric.KNEE_BDC].median
+    # The same fake rider each time: the previous median is carried over and unchanged.
+    assert f"<td>Knee angle at BDC</td><td>{knee:.1f}°</td><td>{knee:.1f}°</td><td>+0.0°</td>" in (
+        second
+    )
+    assert "<p>Previous test: 2026-12-14 09:30.</p>" in second
+    assert "<td>Stem length</td><td>100 mm</td><td>90 mm</td><td>-10 mm</td>" in second
+    assert "2 setup fields changed since the previous test (stem length, spacer stack)" in second
+    # The third test is compared with the second, not the first.
+    assert "<td>Stem length</td><td>90 mm</td><td>90 mm</td><td>no change</td>" in third
+    assert "<td>Spacer stack</td><td>10 mm</td><td>5 mm</td><td>-5 mm</td>" in third
+    assert "setup fields changed" not in third

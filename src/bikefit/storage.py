@@ -9,9 +9,10 @@ from typing import Self
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import calibration_from_json, calibration_to_json
 from bikefit.errors import StorageError
-from bikefit.fit_test import AnalysisRecord, FitTest, Setup
+from bikefit.fit_test import AnalysisRecord, FitTest
 from bikefit.metrics import Metric, Summary
 from bikefit.profile import Discipline, Profile
+from bikefit.setup_snapshot import Setup
 from bikefit.tracking import Side, TrackerInfo
 
 DATA_DIR = Path.home() / "Library" / "Application Support" / "BikeFit"

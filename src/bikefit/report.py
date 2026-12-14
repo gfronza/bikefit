@@ -4,8 +4,15 @@ from html import escape
 
 from bikefit.analysis import MIN_USABLE_STROKES, Analysis
 from bikefit.calibration import Calibration
-from bikefit.metrics import Metric, summarize
+from bikefit.comparison import (
+    SETUP_FIELDS,
+    PreviousTest,
+    multiple_changes_warning,
+    power_mismatch_warning,
+)
+from bikefit.metrics import Metric, Summary, summarize
 from bikefit.presets import Preset
+from bikefit.setup_snapshot import Setup
 from bikefit.strokes import median_cadence_rpm
 from bikefit.video import Clip
 
@@ -16,8 +23,14 @@ def render_report(
     calibration: Calibration | None,
     preset: Preset | None,
     extra_flags: Sequence[str] = (),
+    *,
+    setup: Setup | None = None,
+    previous: PreviousTest | None = None,
 ) -> str:
-    """Render a self-contained HTML report: inline styles and images, nothing external."""
+    """Render a self-contained HTML report: inline styles and images, nothing external.
+
+    With a setup and the bike's previous test, it also compares the two (FR-26).
+    """
     tracker = analysis.tracker
     cadence = median_cadence_rpm([measured.stroke for measured in analysis.usable])
     quality = analysis.quality_pct
@@ -52,6 +65,9 @@ def render_report(
     flags.extend(extra_flags)
     flag = "\n".join(f'<p class="flag">{escape(text)}</p>' for text in flags)
     metrics = _metrics_table(analysis, preset)
+    comparison = (
+        "" if setup is None or previous is None else _comparison_section(analysis, setup, previous)
+    )
     key_figures = "\n".join(
         _figure(f"{frame.label}, {frame.timestamp_s:.2f} s", frame.jpeg)
         for frame in analysis.key_frames
@@ -84,6 +100,7 @@ img {{ width: 100%; }}
 </dl>
 <h2>Metrics</h2>
 {metrics}
+{comparison}
 <h2>Key positions</h2>
 {key_figures}
 <h2>Sample frames</h2>
@@ -91,6 +108,79 @@ img {{ width: 100%; }}
 </body>
 </html>
 """
+
+
+def _comparison_section(analysis: Analysis, setup: Setup, previous: PreviousTest) -> str:
+    warnings = [
+        warning
+        for warning in (
+            power_mismatch_warning(previous.setup, setup),
+            multiple_changes_warning(previous.setup, setup),
+        )
+        if warning is not None
+    ]
+    setup_rows = "\n".join(
+        _row(
+            label,
+            _setup_value(getattr(previous.setup, name), unit),
+            _setup_value(getattr(setup, name), unit),
+            _setup_change(getattr(previous.setup, name), getattr(setup, name), unit),
+        )
+        for name, (label, unit) in SETUP_FIELDS.items()
+    )
+    medians = (
+        {m: s.median for m, s in summarize([u.metrics for u in analysis.usable]).items()}
+        if analysis.usable
+        else {}
+    )
+    metric_rows = "\n".join(
+        _row(
+            metric.value,
+            _angle(previous.metrics.get(metric)),
+            _angle(medians.get(metric)),
+            _angle_change(previous.metrics.get(metric), medians.get(metric)),
+        )
+        for metric in Metric
+    )
+    return (
+        "<h2>Since the previous test</h2>\n"
+        + "".join(f'<p class="flag">{escape(warning)}</p>\n' for warning in warnings)
+        + f"<p>Previous test: {previous.created_at:%Y-%m-%d %H:%M}.</p>\n"
+        "<table><tr><th>Setup</th><th>Previous</th><th>This test</th><th>Change</th></tr>\n"
+        f"{setup_rows}\n</table>\n"
+        "<table><tr><th>Metric median</th><th>Previous</th><th>This test</th><th>Change</th></tr>\n"
+        f"{metric_rows}\n</table>"
+    )
+
+
+def _row(*cells: str) -> str:
+    return "<tr>" + "".join(f"<td>{escape(cell)}</td>" for cell in cells) + "</tr>"
+
+
+def _setup_value(value: float | str | None, unit: str) -> str:
+    if value is None or value == "":
+        return "not recorded"
+    return f"{value:g} {unit}" if isinstance(value, int | float) else value
+
+
+def _setup_change(before: float | str | None, after: float | str | None, unit: str) -> str:
+    if before == after:
+        return "no change"
+    if isinstance(before, int | float) and isinstance(after, int | float):
+        return f"{after - before:+g} {unit}"
+    return "changed"
+
+
+def _angle(summary: Summary | float | None) -> str:
+    value = summary.median if isinstance(summary, Summary) else summary
+    return "no usable strokes" if value is None else f"{value:.1f}°"
+
+
+def _angle_change(before: Summary | None, after: float | None) -> str:
+    if before is None or after is None:
+        return ""
+    # From the medians as shown, so the change matches the two numbers beside it.
+    return f"{round(after, 1) - round(before.median, 1):+.1f}°"
 
 
 def _metrics_table(analysis: Analysis, preset: Preset | None) -> str:

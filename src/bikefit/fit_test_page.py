@@ -28,18 +28,19 @@ from PySide6.QtWidgets import (
 
 from bikefit.calibration import Calibration, Pixel, Point
 from bikefit.calibration_view import click_points
+from bikefit.comparison import PreviousTest
 from bikefit.errors import BikefitError, FormError, StorageError
 from bikefit.fit_test import (
     AnalysisRecord,
     FitTest,
     Progress,
-    Setup,
     TrackerFactory,
     analyze_for_test,
     store_clip,
 )
 from bikefit.forms import parse_number
 from bikefit.mediapipe_tracker import MediaPipeTracker
+from bikefit.setup_snapshot import Setup
 from bikefit.storage import Storage
 from bikefit.video import Clip, frame_at, read_clip
 
@@ -228,6 +229,7 @@ class FitTestPage(QWidget):
             return
         bike = self._storage.load_bikes()[bike_id]
         profile = self._storage.load_profile()
+        previous = self._previous_test(bike_id)
         created_at = self._clock()
 
         def work(progress: Progress) -> tuple[AnalysisRecord, str]:
@@ -237,6 +239,7 @@ class FitTestPage(QWidget):
                 setup,
                 calibration,
                 profile,
+                previous,
                 self._data_dir / "presets",
                 self._track_with,
                 self._clock,
@@ -260,6 +263,13 @@ class FitTestPage(QWidget):
 
         self.status.setText("Analyzing…")
         self._run(work, save)
+
+    def _previous_test(self, bike_id: int) -> PreviousTest | None:
+        if not (tests := self._storage.load_tests(bike_id)):
+            return None
+        test_id = max(tests)
+        metrics = self._storage.latest_analysis(test_id).metrics
+        return PreviousTest(tests[test_id].created_at, tests[test_id].setup, metrics)
 
     def view_report(self) -> None:
         item = self.tests.currentItem()
