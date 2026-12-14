@@ -1,9 +1,10 @@
+import re
 import shutil
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import nullcontext
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -42,6 +43,7 @@ class Fakes:
         self.clicked_frames: list[MatLike] = []
         self.opened: list[QUrl] = []
         self.tracker: Tracker = CirclingAnkleTracker()
+        self.now = NOW
 
     def choose(self, parent: object) -> Path | None:
         return self.clip
@@ -81,7 +83,7 @@ def page_for(storage: Storage, data_dir: Path, fakes: Fakes) -> FitTestPage:
         choose=fakes.choose,
         click=fakes.click,
         track_with=fakes.track_with,
-        clock=lambda: NOW,
+        clock=lambda: fakes.now,
         open_url=fakes.opened.append,
     )
 
@@ -533,3 +535,42 @@ def test_a_second_test_is_compared_with_the_first(
     assert "<td>Stem length</td><td>90 mm</td><td>90 mm</td><td>no change</td>" in third
     assert "<td>Spacer stack</td><td>10 mm</td><td>5 mm</td><td>-5 mm</td>" in third
     assert "setup fields changed" not in third
+
+
+def test_trends_chart_every_test_of_the_bike(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-28
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    assert not page.trends_button.isEnabled()
+    page.test_power_w.setValue(180)
+    imported_and_calibrated(page)
+    page.analyze_button.click()
+    wait_idle(page)
+    # An hour later with the front axle clicked higher, so the torso angle differs.
+    fakes.now = NOW + timedelta(hours=1)
+    x, y = CLICKS[Point.FRONT_AXLE]
+    fakes.clicks = {**CLICKS, Point.FRONT_AXLE: (x, y - 20)}
+    page.calibrate_button.click()
+    page.analyze_button.click()
+    wait_idle(page)
+    page.tests.setCurrentRow(-1)
+
+    assert page.trends_button.isEnabled()
+    page.trends_button.click()
+
+    (url,) = fakes.opened
+    trends = Path(url.toLocalFile())
+    assert trends == data_dir / "reports" / f"trends-bike-{bike_id}.html"
+    html = trends.read_text(encoding="utf-8")
+    assert "<title>Trends for Terravox Evo</title>" in html
+    first, second = (
+        storage.latest_analysis(test_id).metrics[Metric.TORSO].median
+        for test_id in storage.load_tests(bike_id)
+    )
+    assert f"{first:.1f}" != f"{second:.1f}"
+    torso = html.split("<h2>Torso angle (stroke mean)</h2>")[1].split("</svg>")[0]
+    assert re.findall(r"<title>(.*?)</title>", torso) == [
+        f"2026-12-14 09:30: {first:.1f}°",
+        f"2026-12-14 10:30: {second:.1f}°",
+    ]

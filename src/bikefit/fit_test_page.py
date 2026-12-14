@@ -42,6 +42,7 @@ from bikefit.forms import parse_number
 from bikefit.mediapipe_tracker import MediaPipeTracker
 from bikefit.setup_snapshot import Setup
 from bikefit.storage import Storage
+from bikefit.trends import render_trends
 from bikefit.video import Clip, frame_at, read_clip
 
 type ClipChooser = Callable[[QWidget], Path | None]
@@ -140,6 +141,7 @@ class FitTestPage(QWidget):
         self.status.setWordWrap(True)
         self.tests = QListWidget()
         self.report_button = QPushButton("View report")
+        self.trends_button = QPushButton("View trends")
 
         form = QFormLayout()
         form.addRow("Bike", self.bike)
@@ -159,6 +161,7 @@ class FitTestPage(QWidget):
         history.addWidget(QLabel("Tests of this bike"))
         history.addWidget(self.tests)
         history.addWidget(self.report_button)
+        history.addWidget(self.trends_button)
         layout = QHBoxLayout(self)
         layout.addLayout(form, stretch=1)
         layout.addLayout(history)
@@ -168,6 +171,7 @@ class FitTestPage(QWidget):
         self.calibrate_button.clicked.connect(self.calibrate)
         self.analyze_button.clicked.connect(self.analyze_and_save)
         self.report_button.clicked.connect(self.view_report)
+        self.trends_button.clicked.connect(self.view_trends)
         self.tests.currentItemChanged.connect(self._update_buttons)
         self.wheelbase_mm.textChanged.connect(self._wheelbase_changed)
         self.refresh_bikes()
@@ -281,10 +285,23 @@ class FitTestPage(QWidget):
         item = self.tests.currentItem()
         assert item is not None, "the button needs a test"
         test_id = item.data(Qt.ItemDataRole.UserRole)
-        html = self._storage.latest_analysis(test_id).report_html
+        self._open_page(f"test-{test_id}.html", self._storage.latest_analysis(test_id).report_html)
+
+    def view_trends(self) -> None:
+        bike_id = self.bike.currentData()
+        assert bike_id is not None, "the button needs a bike with tests"
+        history = [
+            (test.created_at, self._storage.latest_analysis(test_id).metrics)
+            for test_id, test in self._storage.load_tests(bike_id).items()
+        ]
+        self._open_page(
+            f"trends-bike-{bike_id}.html", render_trends(self.bike.currentText(), history)
+        )
+
+    def _open_page(self, name: str, html: str) -> None:
         reports = self._data_dir / "reports"
         reports.mkdir(parents=True, exist_ok=True)
-        path = reports / f"test-{test_id}.html"
+        path = reports / name
         path.write_text(html, encoding="utf-8")
         self._open_url(QUrl.fromLocalFile(str(path)))
 
@@ -421,3 +438,4 @@ class FitTestPage(QWidget):
             idle and has_bike and self._clip is not None and self._calibration is not None
         )
         self.report_button.setEnabled(self.tests.currentItem() is not None)
+        self.trends_button.setEnabled(self.tests.count() > 0)
