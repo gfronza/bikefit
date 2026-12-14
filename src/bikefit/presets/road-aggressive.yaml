@@ -1,0 +1,15 @@
+# BikeFit target preset: road-aggressive.
+# Ranges are min-max interior angles in degrees, 2D side view, pedalling, hands on the hoods.
+# Edit freely: changes apply the next time a report is generated.
+# Evidence: S = sourced, P = partly sourced, R = reasoned default; see docs/preset-ranges.md.
+# Shoulder and elbow are advisory: side-view 2D distorts arm angles.
+description: "Low, performance road position."
+ranges:
+  knee_bdc: [140, 150]  # S
+  knee_tdc: [65, 75]  # S
+  hip_tdc: [45, 65]  # P
+  torso: [30, 45]  # S
+  shoulder: [85, 100]  # R
+  elbow: [140, 160]  # S
+  ankle_bdc: [110, 125]  # P
+  ankle_range: [20, 30]  # S

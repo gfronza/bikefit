@@ -150,3 +150,32 @@ def test_analyze_reports_a_damaged_calibration_instead_of_ignoring_it(
 
     assert "ride.calibration.json is not a usable calibration" in capsys.readouterr().err
     assert not (tmp_path / "ride.html").exists()
+
+
+def test_analyze_classifies_against_a_preset_from_the_data_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clip = copy_fixture("h264_30fps.mp4", tmp_path / "ride.mp4")
+    monkeypatch.setattr("bikefit.cli.DATA_DIR", tmp_path / "data")
+
+    assert main(["analyze", str(clip), "--side", "left", "--preset", "gravel"]) == 0
+
+    html = (tmp_path / "ride.html").read_text(encoding="utf-8")
+    assert "<dt>Targets</dt><dd>gravel: Drop-bar gravel position" in html
+    assert (tmp_path / "data" / "presets" / "gravel.yaml").exists()
+
+
+def test_analyze_rejects_an_unknown_preset_before_tracking(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clip = copy_fixture("h264_30fps.mp4", tmp_path / "ride.mp4")
+    monkeypatch.setattr("bikefit.cli.DATA_DIR", tmp_path / "data")
+
+    def no_tracking(*args: object) -> None:
+        raise AssertionError("tracking started")
+
+    monkeypatch.setattr("bikefit.cli.MediaPipeTracker", no_tracking)
+
+    assert main(["analyze", str(clip), "--side", "left", "--preset", "race"]) == 1
+    assert "no preset named 'race'" in capsys.readouterr().err
+    assert not (tmp_path / "ride.html").exists()

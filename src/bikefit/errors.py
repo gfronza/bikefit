@@ -16,3 +16,7 @@ class ProfileError(BikefitError):
 
 class StorageError(BikefitError):
     """The local database can't be used."""
+
+
+class PresetError(BikefitError):
+    """A target preset is missing or its file can't be used."""

@@ -1,3 +1,4 @@
+import dataclasses
 import math
 from pathlib import Path
 
@@ -6,6 +7,7 @@ import pytest
 from bikefit.analysis import Analysis, KeyFrame, MeasuredStroke, SampleFrame
 from bikefit.calibration import Calibration, Point
 from bikefit.metrics import Metric
+from bikefit.presets import Preset, Range
 from bikefit.report import render_report
 from bikefit.strokes import Stroke
 from bikefit.tracking import Joint, Landmark, TrackerInfo
@@ -25,7 +27,7 @@ def test_report_says_when_no_strokes_were_found() -> None:
         key_frames=(),
     )
 
-    html = render_report(clip, analysis, None)
+    html = render_report(clip, analysis, None, None)
 
     assert "No usable pedal strokes." in html
     assert "<dt>Quality score</dt><dd>none</dd>" in html
@@ -51,7 +53,7 @@ def test_report_records_tracker_and_tracking_coverage() -> None:
         key_frames=(KeyFrame("BDC", 0.6, b"z"), KeyFrame("3 o'clock", 0.75, b"w")),
     )
 
-    html = render_report(clip, analysis, None)
+    html = render_report(clip, analysis, None, None)
 
     assert "lib-pose (big)" in html
     assert "lib 1, model sha256 abc" in html
@@ -85,7 +87,7 @@ def strokes_analysis(detected: int, usable: int) -> Analysis:
 def test_report_scores_quality_over_usable_strokes() -> None:  # AC-20
     clip = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
 
-    html = render_report(clip, strokes_analysis(detected=30, usable=24), None)
+    html = render_report(clip, strokes_analysis(detected=30, usable=24), None, None)
 
     assert "<dt>Pedal strokes</dt><dd>24 usable of 30 detected</dd>" in html
     assert "<dt>Quality score</dt><dd>80%</dd>" in html
@@ -98,7 +100,7 @@ def test_report_scores_quality_over_usable_strokes() -> None:  # AC-20
 def test_report_flags_fewer_than_fifteen_usable_strokes(usable: int, flagged: bool) -> None:
     clip = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
 
-    html = render_report(clip, strokes_analysis(detected=20, usable=usable), None)  # AC-21
+    html = render_report(clip, strokes_analysis(detected=20, usable=usable), None, None)  # AC-21
 
     assert ("Low confidence:" in html) == flagged
 
@@ -113,7 +115,7 @@ def test_report_shows_the_calibration_and_its_level_warning() -> None:
     }
     calibration = Calibration(points=points, wheelbase_mm=1010.0, frame_s=0.0)
 
-    html = render_report(clip, strokes_analysis(detected=20, usable=20), calibration)
+    html = render_report(clip, strokes_analysis(detected=20, usable=20), calibration, None)
 
     assert "1.010 mm/px from a 1010 mm wheelbase; axle line +2.0° from image horizontal" in html
     assert '<p class="flag">The axle line is 2.0° off level (front axle higher).' in html
@@ -122,7 +124,54 @@ def test_report_shows_the_calibration_and_its_level_warning() -> None:
 def test_report_without_calibration_says_how_to_add_one() -> None:
     clip = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
 
-    html = render_report(clip, strokes_analysis(detected=20, usable=20), None)
+    html = render_report(clip, strokes_analysis(detected=20, usable=20), None, None)
 
     assert "<dt>Calibration</dt><dd>none (run bikefit calibrate)</dd>" in html
     assert 'class="flag"' not in html
+
+
+def test_report_classifies_each_median_against_the_preset() -> None:
+    clip = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
+    # Every metric's median is 9.5 over strokes 0-19.
+    ranges = {
+        Metric.KNEE_BDC: Range(10, 20),
+        Metric.TORSO: Range(5, 9.5),
+        Metric.ELBOW: Range(1, 2),
+    }
+    preset = Preset(name="mine", description="Test <targets>", ranges=ranges)
+
+    html = render_report(clip, strokes_analysis(detected=20, usable=20), None, preset)
+
+    assert "<dt>Targets</dt><dd>mine: Test &lt;targets&gt;</dd>" in html
+    assert "<th>Target</th><th>Median vs target</th>" in html
+    assert (
+        "<td>Knee angle at BDC</td><td>9.5°</td><td>9.5°</td><td>10&ndash;20°</td><td>below</td>"
+        in html
+    )
+    assert "<td>9.5°</td><td>5&ndash;9.5°</td><td>within</td>" in html
+    assert "<td>1&ndash;2°</td><td>above</td>" in html
+    assert "<td>Ankle range</td><td>9.5°</td><td>9.5°</td><td>none</td><td></td>" in html
+
+
+def test_report_classifies_the_median_as_shown() -> None:
+    clip = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
+    analysis = strokes_analysis(detected=1, usable=1)
+    nudged = MeasuredStroke(analysis.usable[0].stroke, dict.fromkeys(Metric, 150.04))
+    analysis = dataclasses.replace(analysis, usable=(nudged,))
+    preset = Preset(name="mine", description="", ranges={Metric.KNEE_BDC: Range(140, 150)})
+
+    html = render_report(clip, analysis, None, preset)
+
+    assert (
+        "<td>Knee angle at BDC</td><td>150.0°</td><td>0.0°</td>"
+        "<td>140&ndash;150°</td><td>within</td>" in html
+    )
+
+
+def test_report_without_a_preset_has_no_target_columns() -> None:
+    clip = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
+
+    html = render_report(clip, strokes_analysis(detected=20, usable=20), None, None)
+
+    assert "<dt>Targets</dt><dd>none (choose a preset)</dd>" in html
+    assert "Median vs target" not in html

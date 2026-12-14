@@ -1,0 +1,15 @@
+# BikeFit target preset: gravel.
+# Ranges are min-max interior angles in degrees, 2D side view, pedalling, hands on the hoods.
+# Edit freely: changes apply the next time a report is generated.
+# Evidence: S = sourced, P = partly sourced, R = reasoned default; see docs/preset-ranges.md.
+# Shoulder and elbow are advisory: side-view 2D distorts arm angles.
+description: "Drop-bar gravel position: road saddle height, a little more upright."
+ranges:
+  knee_bdc: [140, 150]  # S
+  knee_tdc: [64, 74]  # P
+  hip_tdc: [55, 75]  # P
+  torso: [45, 58]  # R
+  shoulder: [70, 90]  # R
+  elbow: [135, 165]  # R
+  ankle_bdc: [110, 125]  # P
+  ankle_range: [20, 30]  # S

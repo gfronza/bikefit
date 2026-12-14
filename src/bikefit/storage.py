@@ -6,7 +6,8 @@ from typing import Self
 from bikefit.errors import StorageError
 from bikefit.profile import Discipline, Profile
 
-DEFAULT_PATH = Path.home() / "Library" / "Application Support" / "BikeFit" / "bikefit.db"
+DATA_DIR = Path.home() / "Library" / "Application Support" / "BikeFit"
+DEFAULT_PATH = DATA_DIR / "bikefit.db"
 
 # One entry per schema version, each applied in a single transaction with its version bump.
 # Never edit a shipped one; append a new one.

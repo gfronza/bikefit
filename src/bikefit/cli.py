@@ -14,7 +14,9 @@ from bikefit.calibration import (
 from bikefit.calibration_view import click_points
 from bikefit.errors import BikefitError
 from bikefit.mediapipe_tracker import MediaPipeTracker
+from bikefit.presets import load_preset
 from bikefit.report import render_report
+from bikefit.storage import DATA_DIR
 from bikefit.tracking import Side
 from bikefit.video import frame_at, read_clip
 
@@ -26,6 +28,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     analyze_cmd.add_argument("clip", type=Path, help="MOV or MP4 file")
     analyze_cmd.add_argument(
         "--side", type=Side, choices=list(Side), required=True, help="side of the rider filmed"
+    )
+    analyze_cmd.add_argument(
+        "--preset",
+        metavar="NAME",
+        help="classify metrics against this target preset, e.g. road-endurance",
     )
     calibrate_cmd = commands.add_parser(
         "calibrate", help="click the six calibration points on a still frame of a clip"
@@ -46,20 +53,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "calibrate":
             return _calibrate(args.clip, args.wheelbase, args.at)
-        return _analyze(args.clip, args.side)
+        return _analyze(args.clip, args.side, args.preset)
     except BikefitError as err:
         print(f"bikefit: {err}", file=sys.stderr)
         return 1
 
 
-def _analyze(clip_path: Path, side: Side) -> int:
+def _analyze(clip_path: Path, side: Side, preset_name: str | None) -> int:
     clip = read_clip(clip_path)
     saved = calibration_path(clip_path)
     calibration = load_calibration(saved) if saved.exists() else None
+    preset = None if preset_name is None else load_preset(DATA_DIR / "presets", preset_name)
     with MediaPipeTracker(side) as tracker:
         analysis = analyze(clip, tracker)
     report_path = clip_path.with_suffix(".html")
-    report_path.write_text(render_report(clip, analysis, calibration), encoding="utf-8")
+    report_path.write_text(render_report(clip, analysis, calibration, preset), encoding="utf-8")
     print(report_path)
     return 0
 

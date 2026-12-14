@@ -4,11 +4,14 @@ from html import escape
 from bikefit.analysis import MIN_USABLE_STROKES, Analysis
 from bikefit.calibration import Calibration
 from bikefit.metrics import Metric, summarize
+from bikefit.presets import Preset
 from bikefit.strokes import median_cadence_rpm
 from bikefit.video import Clip
 
 
-def render_report(clip: Clip, analysis: Analysis, calibration: Calibration | None) -> str:
+def render_report(
+    clip: Clip, analysis: Analysis, calibration: Calibration | None, preset: Preset | None
+) -> str:
     """Render a self-contained HTML report: inline styles and images, nothing external."""
     tracker = analysis.tracker
     cadence = median_cadence_rpm([measured.stroke for measured in analysis.usable])
@@ -25,6 +28,9 @@ def render_report(clip: Clip, analysis: Analysis, calibration: Calibration | Non
         "Quality score": "none" if quality is None else f"{quality:.0f}%",
         "Median cadence": "no usable strokes" if cadence is None else f"{cadence:.0f} rpm",
         "Calibration": _calibration_summary(calibration),
+        "Targets": "none (choose a preset)"
+        if preset is None
+        else escape(f"{preset.name}: {preset.description}"),
         "Tracker": escape(f"{tracker.name} ({tracker.model})"),
         "Tracker version": escape(tracker.version),
         "Tracker settings": escape(", ".join(f"{k}={v}" for k, v in tracker.settings.items())),
@@ -39,7 +45,7 @@ def render_report(clip: Clip, analysis: Analysis, calibration: Calibration | Non
     if calibration is not None and calibration.level_warning is not None:
         flags.append(calibration.level_warning)
     flag = "\n".join(f'<p class="flag">{escape(text)}</p>' for text in flags)
-    metrics = _metrics_table(analysis)
+    metrics = _metrics_table(analysis, preset)
     key_figures = "\n".join(
         _figure(f"{frame.label}, {frame.timestamp_s:.2f} s", frame.jpeg)
         for frame in analysis.key_frames
@@ -81,19 +87,31 @@ img {{ width: 100%; }}
 """
 
 
-def _metrics_table(analysis: Analysis) -> str:
+def _metrics_table(analysis: Analysis, preset: Preset | None) -> str:
     if not analysis.usable:
         return "<p>No usable pedal strokes.</p>"
     rows = "\n".join(
         f"<tr><td>{escape(metric.value)}</td><td>{summary.median:.1f}°</td>"
-        f"<td>{summary.iqr:.1f}°</td></tr>"
+        f"<td>{summary.iqr:.1f}°</td>{_target_cells(metric, summary.median, preset)}</tr>"
         for metric, summary in summarize([measured.metrics for measured in analysis.usable]).items()
     )
+    target_headers = "" if preset is None else "<th>Target</th><th>Median vs target</th>"
     return (
-        f"<table><tr><th>Metric</th><th>Median</th><th>IQR</th></tr>\n{rows}\n</table>\n"
+        f"<table><tr><th>Metric</th><th>Median</th><th>IQR</th>{target_headers}</tr>\n"
+        f"{rows}\n</table>\n"
         f"<p>Over {len(analysis.usable)} usable strokes. "
         f"{escape(Metric.TORSO.value)} is against the image horizontal until calibration.</p>"
     )
+
+
+def _target_cells(metric: Metric, median: float, preset: Preset | None) -> str:
+    if preset is None:
+        return ""
+    if (target := preset.ranges.get(metric)) is None:
+        return "<td>none</td><td></td>"
+    # Classify the median as shown, so 150.04 shown as 150.0 isn't called above 140-150.
+    verdict = target.classify(round(median, 1))
+    return f"<td>{target.low:g}&ndash;{target.high:g}°</td><td>{verdict.value}</td>"
 
 
 def _figure(caption: str, jpeg: bytes) -> str:
