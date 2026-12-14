@@ -7,6 +7,7 @@ PyObjC. Frames arrive on a capture queue thread, not the UI thread.
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, Self
 
 import AVFoundation as AVF
@@ -18,6 +19,7 @@ import Quartz
 from cv2.typing import MatLike
 
 from bikefit.errors import CameraError
+from bikefit.recorder import ClipWriter, RecordingDone, TimedRecording
 
 WIDTH, HEIGHT = 1920, 1080
 FPS = 60
@@ -47,6 +49,7 @@ class ContinuityCamera:
         self._on_frame = on_frame
         self._lock = threading.Lock()
         self._stamps: list[float] = []
+        self._recording: TimedRecording | None = None
         self._session: Any = None
         self._delegate = _Delegate.alloc().init()
         self._delegate.handler = self._arrived
@@ -66,10 +69,24 @@ class ContinuityCamera:
             self.stop()
         raise CameraError(f"the iPhone sends {rate:.0f} fps instead of {FPS}; restart it")
 
+    def record(self, path: Path, seconds: float, on_done: RecordingDone) -> None:
+        """Record the next `seconds` of the feed to `path`; `on_done` runs on another thread."""
+        writer = ClipWriter(path, WIDTH, HEIGHT)
+        with self._lock:
+            if self._recording is not None:
+                writer.cancel()
+                raise CameraError("a recording is already running")
+            self._recording = TimedRecording(path, writer, seconds, on_done)
+
     def stop(self) -> None:
         if self._session is not None:
             self._session.stopRunning()
             self._session = None
+        libdispatch.dispatch_sync(self._queue, lambda: None)  # let a frame in hand finish
+        with self._lock:
+            recording, self._recording = self._recording, None
+        if recording is not None:
+            recording.abandon("the camera stopped before the recording ended")
 
     def __enter__(self) -> Self:
         self.start()
@@ -134,6 +151,12 @@ class ContinuityCamera:
         with self._lock:
             self._stamps.append(stamp)
             del self._stamps[: -round(RATE_CHECK_S * FPS) * 2]
+            recording = self._recording
+        if recording is not None and recording.add(buffer, stamp):
+            with self._lock:
+                self._recording = None
+            # Writing the file's end takes a moment; the live feed shouldn't stall for it.
+            threading.Thread(target=recording.finish, name="bikefit-recording").start()
         self._on_frame(frame, captured)
 
 
