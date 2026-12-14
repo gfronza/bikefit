@@ -272,6 +272,10 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
 - **FR-33:** The system shall explain with Claude the differences between two tests the user
   picks. The explanation shall name every setup field that changed and every metric whose
   classification changed.
+  - Amended 2026-12-14: a measured field counts as changed only when it moves more than 5 mm as
+    shown, as in FR-27, because smaller moves are within click noise (NFR-4). Every typed field,
+    test power and notes included, counts on any edit. Both tests' classifications use the bike's
+    current preset, which the explanation names, so a preset edited since a test is applied to it.
 - **FR-34:** The system shall complete and save a test's measurement report when Claude is
   unreachable or returns an error. It shall mark the Claude sections as unavailable and let the
   user regenerate them later.
