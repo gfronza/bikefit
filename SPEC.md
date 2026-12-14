@@ -655,6 +655,11 @@ NFR-5 (scale) is a statement of scope and has no test.
    constraint?
 5. **Preset contents.** Which sources set the starting ranges for the three presets (e.g. Holmes
    25–35° knee flexion at BDC, which is 145–155° interior)? Or will you supply your own?
+   - Amended 2026-12-13: answered: ship the researched ranges in `docs/preset-ranges.md`. They
+     come from dynamic 2D studies where available: dynamic knee flexion at BDC reads about 8°
+     more than static, so Holmes' static 145–155° is not used. Each range is labelled sourced,
+     partly sourced or a reasoned default; gravel has no published angle data, so its
+     adjustments are reasoned defaults.
 6. **Saddle height definition.** Is a straight line from BB to the clicked saddle top acceptable,
    or must it be measured along the seat tube axis (which needs one more click)?
 7. **Geometry sources.** May Claude fetch only the URL you provide, or also search geometry
