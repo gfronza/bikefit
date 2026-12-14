@@ -1,10 +1,12 @@
+import itertools
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import bikefit.video
 from bikefit.errors import ClipError
-from bikefit.video import read_clip
+from bikefit.video import frame_at, iter_frames, read_clip
 
 FIXTURES = Path(__file__).parent / "fixtures"
 # 2 s on a 240 fps clock with 2 of every 8 frames missing, like a real iPhone slo-mo original.
@@ -91,3 +93,22 @@ def test_rejects_a_clip_past_the_frame_limit(monkeypatch: pytest.MonkeyPatch) ->
 def test_rejects_frames_less_than_a_millisecond_apart() -> None:
     with pytest.raises(ClipError, match="less than 1 ms apart"):
         read_clip(FIXTURES / "h264_close_frames.mp4")
+
+
+def test_frame_at_gives_the_first_frame_at_or_after_a_time() -> None:
+    clip = read_clip(FIXTURES / "hevc_240fps_dropped.mov")
+    second = next(itertools.islice(iter_frames(clip), 1, None))
+
+    # Frames 1 and 2 of the capture clock were dropped: the next frame is at 3/240 s.
+    timestamp_s, frame = frame_at(clip, 1 / 240)
+
+    assert timestamp_s == pytest.approx(3 / 240)
+    assert np.array_equal(frame, second)
+
+
+@pytest.mark.parametrize("time_s", [-0.1, 2.5])
+def test_frame_at_rejects_times_outside_the_clip(time_s: float) -> None:
+    clip = read_clip(FIXTURES / "hevc_240fps_dropped.mov")
+
+    with pytest.raises(ClipError, match="has no frame at"):
+        frame_at(clip, time_s)

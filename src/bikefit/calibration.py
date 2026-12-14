@@ -1,0 +1,101 @@
+import json
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+
+from bikefit.errors import CalibrationError
+
+LEVEL_TOLERANCE_DEG = 1.0  # FR-9
+
+
+class Point(StrEnum):
+    """The six calibration clicks (FR-7), in the order they're asked for."""
+
+    REAR_AXLE = "rear axle"
+    FRONT_AXLE = "front axle"
+    BB = "BB centre"
+    SADDLE_TOP = "saddle top"
+    SADDLE_NOSE = "saddle nose"
+    BAR = "bar contact point"
+
+
+type Pixel = tuple[float, float]
+
+
+@dataclass(frozen=True, slots=True)
+class Calibration:
+    points: Mapping[Point, Pixel]
+    """Clicked positions in pixels of the decoded frame."""
+    wheelbase_mm: float
+    frame_s: float
+    """Capture time of the still frame the points were clicked on."""
+
+    def __post_init__(self) -> None:
+        if set(self.points) != set(Point):
+            missing = ", ".join(p.value for p in Point if p not in self.points)
+            raise CalibrationError(f"calibration is missing points: {missing}")
+        if not all(math.isfinite(v) for xy in self.points.values() for v in xy):
+            raise CalibrationError("calibration points must be finite pixel positions")
+        if not (math.isfinite(self.wheelbase_mm) and self.wheelbase_mm > 0):
+            raise CalibrationError(f"wheelbase must be positive, got {self.wheelbase_mm} mm")
+        if self.axle_distance_px == 0:
+            raise CalibrationError("the two axle points are the same pixel")
+
+    @property
+    def axle_distance_px(self) -> float:
+        return math.dist(self.points[Point.REAR_AXLE], self.points[Point.FRONT_AXLE])
+
+    @property
+    def mm_per_px(self) -> float:
+        """FR-8: scale of the bike plane."""
+        return self.wheelbase_mm / self.axle_distance_px
+
+    @property
+    def tilt_deg(self) -> float:
+        """Road horizontal (the axle line) against image horizontal; positive when the front
+        axle sits higher in the image, whichever way the bike faces."""
+        (rear_x, rear_y), (front_x, front_y) = (
+            self.points[Point.REAR_AXLE],
+            self.points[Point.FRONT_AXLE],
+        )
+        return math.degrees(math.atan2(rear_y - front_y, abs(front_x - rear_x)))
+
+    @property
+    def level_warning(self) -> str | None:
+        """FR-9 warning, or None when the axle line is within tolerance of level."""
+        if abs(self.tilt_deg) <= LEVEL_TOLERANCE_DEG:
+            return None
+        higher = "front" if self.tilt_deg > 0 else "rear"
+        return (
+            f"The axle line is {abs(self.tilt_deg):.1f}° off level ({higher} axle higher). "
+            "Measurements are already corrected to the axle line, but levelling the bike "
+            "(e.g. with a front riser block) is still recommended."
+        )
+
+
+def calibration_path(clip_path: Path) -> Path:
+    return clip_path.with_suffix(".calibration.json")
+
+
+def save_calibration(calibration: Calibration, path: Path) -> None:
+    data = {
+        "wheelbase_mm": calibration.wheelbase_mm,
+        "frame_s": calibration.frame_s,
+        "points": {point.name.lower(): list(xy) for point, xy in calibration.points.items()},
+    }
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def load_calibration(path: Path) -> Calibration:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        points = {
+            Point[name.upper()]: (float(xy[0]), float(xy[1])) for name, xy in data["points"].items()
+        }
+        return Calibration(
+            points=points, wheelbase_mm=float(data["wheelbase_mm"]), frame_s=float(data["frame_s"])
+        )
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as err:
+        raise CalibrationError(f"{path.name} is not a usable calibration: {err}") from err

@@ -1,8 +1,10 @@
+import math
 from pathlib import Path
 
 import pytest
 
 from bikefit.analysis import Analysis, KeyFrame, MeasuredStroke, SampleFrame
+from bikefit.calibration import Calibration, Point
 from bikefit.metrics import Metric
 from bikefit.report import render_report
 from bikefit.strokes import Stroke
@@ -23,7 +25,7 @@ def test_report_says_when_no_strokes_were_found() -> None:
         key_frames=(),
     )
 
-    html = render_report(clip, analysis)
+    html = render_report(clip, analysis, None)
 
     assert "No usable pedal strokes." in html
     assert "<dt>Quality score</dt><dd>none</dd>" in html
@@ -49,7 +51,7 @@ def test_report_records_tracker_and_tracking_coverage() -> None:
         key_frames=(KeyFrame("BDC", 0.6, b"z"), KeyFrame("3 o'clock", 0.75, b"w")),
     )
 
-    html = render_report(clip, analysis)
+    html = render_report(clip, analysis, None)
 
     assert "lib-pose (big)" in html
     assert "lib 1, model sha256 abc" in html
@@ -83,7 +85,7 @@ def strokes_analysis(detected: int, usable: int) -> Analysis:
 def test_report_scores_quality_over_usable_strokes() -> None:  # AC-20
     clip = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
 
-    html = render_report(clip, strokes_analysis(detected=30, usable=24))
+    html = render_report(clip, strokes_analysis(detected=30, usable=24), None)
 
     assert "<dt>Pedal strokes</dt><dd>24 usable of 30 detected</dd>" in html
     assert "<dt>Quality score</dt><dd>80%</dd>" in html
@@ -96,6 +98,31 @@ def test_report_scores_quality_over_usable_strokes() -> None:  # AC-20
 def test_report_flags_fewer_than_fifteen_usable_strokes(usable: int, flagged: bool) -> None:
     clip = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
 
-    html = render_report(clip, strokes_analysis(detected=20, usable=usable))  # AC-21
+    html = render_report(clip, strokes_analysis(detected=20, usable=usable), None)  # AC-21
 
     assert ("Low confidence:" in html) == flagged
+
+
+def test_report_shows_the_calibration_and_its_level_warning() -> None:
+    clip = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
+    # Axles 1000 px apart along a line 2° off level, front higher.
+    front = (100 + 1000 * math.cos(math.radians(2)), 800 - 1000 * math.sin(math.radians(2)))
+    points = {point: (0.0, 0.0) for point in Point} | {
+        Point.REAR_AXLE: (100.0, 800.0),
+        Point.FRONT_AXLE: front,
+    }
+    calibration = Calibration(points=points, wheelbase_mm=1010.0, frame_s=0.0)
+
+    html = render_report(clip, strokes_analysis(detected=20, usable=20), calibration)
+
+    assert "1.010 mm/px from a 1010 mm wheelbase; axle line +2.0° from image horizontal" in html
+    assert '<p class="flag">The axle line is 2.0° off level (front axle higher).' in html
+
+
+def test_report_without_calibration_says_how_to_add_one() -> None:
+    clip = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
+
+    html = render_report(clip, strokes_analysis(detected=20, usable=20), None)
+
+    assert "<dt>Calibration</dt><dd>none (run bikefit calibrate)</dd>" in html
+    assert 'class="flag"' not in html

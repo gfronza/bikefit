@@ -1,0 +1,121 @@
+import json
+import math
+from pathlib import Path
+
+import pytest
+
+from bikefit.calibration import (
+    Calibration,
+    Pixel,
+    Point,
+    calibration_path,
+    load_calibration,
+    save_calibration,
+)
+from bikefit.errors import CalibrationError
+
+BIKE: dict[Point, Pixel] = {
+    Point.REAR_AXLE: (300.0, 800.0),
+    Point.FRONT_AXLE: (1300.0, 800.0),
+    Point.BB: (720.0, 780.0),
+    Point.SADDLE_TOP: (600.0, 300.0),
+    Point.SADDLE_NOSE: (680.0, 295.0),
+    Point.BAR: (1150.0, 330.0),
+}
+
+
+def tilted(degrees: float, *, front_left: bool = False) -> dict[Point, Pixel]:
+    """BIKE with the front axle raised by `degrees` about the rear axle."""
+    rear_x, rear_y = BIKE[Point.REAR_AXLE]
+    direction = -1 if front_left else 1
+    angle = math.radians(degrees)
+    front = (rear_x + direction * 1000 * math.cos(angle), rear_y - 1000 * math.sin(angle))
+    return {**BIKE, Point.FRONT_AXLE: front}
+
+
+def test_scale_is_wheelbase_over_axle_distance() -> None:  # AC-7
+    calibration = Calibration(points=BIKE, wheelbase_mm=1000.0, frame_s=0.0)
+
+    assert calibration.mm_per_px == pytest.approx(1.0, rel=0.001)
+
+
+def test_scale_uses_the_straight_line_between_tilted_axles() -> None:
+    calibration = Calibration(points=tilted(5.0), wheelbase_mm=1010.0, frame_s=0.0)
+
+    assert calibration.mm_per_px == pytest.approx(1.010, rel=0.001)
+
+
+@pytest.mark.parametrize("front_left", [False, True])
+def test_warns_when_the_axle_line_is_more_than_a_degree_off_level(front_left: bool) -> None:
+    two = Calibration(points=tilted(2.0, front_left=front_left), wheelbase_mm=1000.0, frame_s=0)
+    half = Calibration(points=tilted(0.5, front_left=front_left), wheelbase_mm=1000.0, frame_s=0)
+
+    assert two.tilt_deg == pytest.approx(2.0)  # AC-8
+    assert two.level_warning is not None
+    assert "2.0° off level (front axle higher)" in two.level_warning
+    assert "already corrected to the axle line" in two.level_warning
+    assert "riser block" in two.level_warning
+    assert half.level_warning is None
+
+
+def test_a_lower_front_axle_says_the_rear_is_higher() -> None:
+    calibration = Calibration(points=tilted(-1.5), wheelbase_mm=1000.0, frame_s=0)
+
+    assert calibration.level_warning is not None
+    assert "1.5° off level (rear axle higher)" in calibration.level_warning
+
+
+@pytest.mark.parametrize(
+    ("points", "wheelbase_mm", "message"),
+    [
+        ({k: v for k, v in BIKE.items() if k is not Point.BAR}, 1000.0, "missing points: bar"),
+        (BIKE, 0.0, "wheelbase must be positive"),
+        (BIKE, math.nan, "wheelbase must be positive"),
+        (BIKE, math.inf, "wheelbase must be positive"),
+        ({**BIKE, Point.FRONT_AXLE: BIKE[Point.REAR_AXLE]}, 1000.0, "same pixel"),
+        ({**BIKE, Point.BB: (math.inf, 0.0)}, 1000.0, "finite"),
+    ],
+)
+def test_rejects_unusable_calibrations(
+    points: dict[Point, Pixel], wheelbase_mm: float, message: str
+) -> None:
+    with pytest.raises(CalibrationError, match=message):
+        Calibration(points=points, wheelbase_mm=wheelbase_mm, frame_s=0.0)
+
+
+def test_saves_and_loads_next_to_the_clip(tmp_path: Path) -> None:
+    path = calibration_path(tmp_path / "ride.MOV")
+    calibration = Calibration(points=tilted(2.0), wheelbase_mm=1012.5, frame_s=1.25)
+
+    save_calibration(calibration, path)
+
+    assert path.name == "ride.calibration.json"
+    assert load_calibration(path) == calibration
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        "[]",
+        json.dumps({"wheelbase_mm": 1000, "frame_s": 0}),
+        json.dumps({"wheelbase_mm": "x", "frame_s": 0, "points": {}}),
+        json.dumps({"wheelbase_mm": 1000, "frame_s": 0, "points": {"elbow": [1, 2]}}),
+        json.dumps({"wheelbase_mm": 1000, "frame_s": 0, "points": {"bb": [1]}}),
+    ],
+)
+def test_loading_a_damaged_file_says_which(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "ride.calibration.json"
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(CalibrationError, match=r"ride\.calibration\.json"):
+        load_calibration(path)
+
+
+def test_loading_a_saved_file_with_points_missing_names_them(tmp_path: Path) -> None:
+    path = tmp_path / "ride.calibration.json"
+    points = {"rear_axle": [0, 0], "front_axle": [10, 0]}
+    path.write_text(json.dumps({"wheelbase_mm": 1000, "frame_s": 0, "points": points}))
+
+    with pytest.raises(CalibrationError, match="missing points: BB centre"):
+        load_calibration(path)

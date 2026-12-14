@@ -1,9 +1,13 @@
+import math
 import re
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from cv2.typing import MatLike
 
+from bikefit.calibration import Pixel, Point, load_calibration
 from bikefit.cli import main
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -59,3 +63,90 @@ def test_unreadable_clip_fails_without_writing_report(
 
     assert "broken.mov" in capsys.readouterr().err
     assert not (tmp_path / "broken.html").exists()
+
+
+def fake_clicks(
+    points: dict[Point, Pixel] | None,
+) -> Callable[[MatLike], dict[Point, Pixel] | None]:
+    """Stands in for the rider clicking in the calibration window."""
+
+    def clicked(frame: MatLike) -> dict[Point, Pixel] | None:
+        assert frame.shape == (90, 160, 3)
+        return points
+
+    return clicked
+
+
+# Axles 100 px apart, front 2° higher than the rear.
+CLICKED = {point: (80.0, 40.0) for point in Point} | {
+    Point.REAR_AXLE: (30.0, 70.0),
+    Point.FRONT_AXLE: (30 + 100 * math.cos(math.radians(2)), 70 - 100 * math.sin(math.radians(2))),
+}
+
+
+def test_calibrate_saves_the_clicks_beside_the_clip_and_analyze_uses_them(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clip = copy_fixture("h264_30fps.mp4", tmp_path / "ride.mp4")
+    monkeypatch.setattr("bikefit.cli.click_points", fake_clicks(CLICKED))
+
+    assert main(["calibrate", str(clip), "--wheelbase", "1000", "--at", "0.2"]) == 0
+
+    saved = tmp_path / "ride.calibration.json"
+    out = capsys.readouterr().out
+    assert out.startswith(f"{saved}\n")
+    assert "2.0° off level (front axle higher)" in out
+    assert load_calibration(saved).frame_s == pytest.approx(0.2)
+    assert main(["analyze", str(clip), "--side", "left"]) == 0
+    html = (tmp_path / "ride.html").read_text(encoding="utf-8")
+    assert "10.000 mm/px from a 1000 mm wheelbase" in html
+    assert "2.0° off level" in html
+
+
+def test_calibrate_saves_nothing_when_the_window_is_closed_early(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clip = copy_fixture("h264_30fps.mp4", tmp_path / "ride.mp4")
+    monkeypatch.setattr("bikefit.cli.click_points", fake_clicks(None))
+
+    assert main(["calibrate", str(clip), "--wheelbase", "1000"]) == 1
+
+    assert "nothing saved" in capsys.readouterr().err
+    assert not (tmp_path / "ride.calibration.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--wheelbase", "0"], "wheelbase must be positive"),
+        (["--wheelbase", "1000", "--at", "9"], "has no frame at 9 s"),
+    ],
+)
+def test_calibrate_rejects_bad_input_before_opening_the_window(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    args: list[str],
+    message: str,
+) -> None:
+    clip = copy_fixture("h264_30fps.mp4", tmp_path / "ride.mp4")
+
+    def never(frame: MatLike) -> dict[Point, Pixel] | None:
+        raise AssertionError("window opened")
+
+    monkeypatch.setattr("bikefit.cli.click_points", never)
+
+    assert main(["calibrate", str(clip), *args]) == 1
+    assert message in capsys.readouterr().err
+
+
+def test_analyze_reports_a_damaged_calibration_instead_of_ignoring_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clip = copy_fixture("h264_30fps.mp4", tmp_path / "ride.mp4")
+    (tmp_path / "ride.calibration.json").write_text("{", encoding="utf-8")
+
+    assert main(["analyze", str(clip), "--side", "left"]) == 1
+
+    assert "ride.calibration.json is not a usable calibration" in capsys.readouterr().err
+    assert not (tmp_path / "ride.html").exists()

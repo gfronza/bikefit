@@ -2,12 +2,13 @@ import base64
 from html import escape
 
 from bikefit.analysis import MIN_USABLE_STROKES, Analysis
+from bikefit.calibration import Calibration
 from bikefit.metrics import Metric, summarize
 from bikefit.strokes import median_cadence_rpm
 from bikefit.video import Clip
 
 
-def render_report(clip: Clip, analysis: Analysis) -> str:
+def render_report(clip: Clip, analysis: Analysis, calibration: Calibration | None) -> str:
     """Render a self-contained HTML report: inline styles and images, nothing external."""
     tracker = analysis.tracker
     cadence = median_cadence_rpm([measured.stroke for measured in analysis.usable])
@@ -23,17 +24,21 @@ def render_report(clip: Clip, analysis: Analysis) -> str:
         "Pedal strokes": f"{len(analysis.usable)} usable of {len(analysis.strokes)} detected",
         "Quality score": "none" if quality is None else f"{quality:.0f}%",
         "Median cadence": "no usable strokes" if cadence is None else f"{cadence:.0f} rpm",
+        "Calibration": _calibration_summary(calibration),
         "Tracker": escape(f"{tracker.name} ({tracker.model})"),
         "Tracker version": escape(tracker.version),
         "Tracker settings": escape(", ".join(f"{k}={v}" for k, v in tracker.settings.items())),
     }
     items = "\n".join(f"<dt>{label}</dt><dd>{value}</dd>" for label, value in rows.items())
-    flag = (
-        f'<p class="flag">Low confidence: {len(analysis.usable)} usable strokes, '
-        f"fewer than the {MIN_USABLE_STROKES} needed.</p>"
-        if analysis.low_confidence
-        else ""
-    )
+    flags = []
+    if analysis.low_confidence:
+        flags.append(
+            f"Low confidence: {len(analysis.usable)} usable strokes, "
+            f"fewer than the {MIN_USABLE_STROKES} needed."
+        )
+    if calibration is not None and calibration.level_warning is not None:
+        flags.append(calibration.level_warning)
+    flag = "\n".join(f'<p class="flag">{escape(text)}</p>' for text in flags)
     metrics = _metrics_table(analysis)
     key_figures = "\n".join(
         _figure(f"{frame.label}, {frame.timestamp_s:.2f} s", frame.jpeg)
@@ -96,4 +101,13 @@ def _figure(caption: str, jpeg: bytes) -> str:
         f'<figure><img alt="{escape(caption)}" '
         f'src="data:image/jpeg;base64,{base64.b64encode(jpeg).decode()}">'
         f"<figcaption>{escape(caption)}</figcaption></figure>"
+    )
+
+
+def _calibration_summary(calibration: Calibration | None) -> str:
+    if calibration is None:
+        return "none (run bikefit calibrate)"
+    return (
+        f"{calibration.mm_per_px:.3f} mm/px from a {calibration.wheelbase_mm:g} mm wheelbase; "
+        f"axle line {calibration.tilt_deg:+.1f}° from image horizontal"
     )

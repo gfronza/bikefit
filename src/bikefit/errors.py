@@ -4,3 +4,7 @@ class BikefitError(Exception):
 
 class ClipError(BikefitError):
     """A video clip can't be opened or decoded."""
+
+
+class CalibrationError(BikefitError):
+    """Calibration clicks or a saved calibration are unusable."""

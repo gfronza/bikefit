@@ -118,3 +118,16 @@ def iter_frames(clip: Clip) -> Iterator[MatLike]:
             if not ok:
                 raise ClipError(f"{clip.path}: changed since it was first read")
             yield frame
+
+
+def frame_at(clip: Clip, time_s: float) -> tuple[float, MatLike]:
+    """The first frame captured at or after `time_s`, with its timestamp."""
+    if not 0 <= time_s <= clip.timestamps_s[-1]:
+        raise ClipError(
+            f"{clip.path.name} has no frame at {time_s:g} s; it ends at "
+            f"{clip.timestamps_s[-1]:.2f} s"
+        )
+    for timestamp_s, frame in zip(clip.timestamps_s, iter_frames(clip), strict=True):
+        if timestamp_s >= time_s:
+            return timestamp_s, frame
+    raise AssertionError("unreachable: the last timestamp is at or after time_s")
