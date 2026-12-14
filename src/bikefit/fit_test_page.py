@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from bikefit.background import Job
 from bikefit.calibration import Calibration, Pixel, Point
 from bikefit.calibration_view import click_points
+from bikefit.camera import ContinuityCamera
 from bikefit.claude import ClientFactory, Outcome, client_for
 from bikefit.clips import delete_clip
 from bikefit.comparison import FitTestSummary
@@ -45,6 +46,7 @@ from bikefit.fit_test import (
 )
 from bikefit.forms import parse_number
 from bikefit.frame_fit import TradeOffs, explain_fit, fit_onto, render_frame_fit
+from bikefit.live_view import CameraFactory, LiveView
 from bikefit.mediapipe_tracker import MediaPipeTracker
 from bikefit.presets import Preset, load_preset
 from bikefit.recommendations import Recommendations
@@ -99,9 +101,12 @@ class FitTestPage(QWidget):
         open_url: Callable[[QUrl], object] = QDesktopServices.openUrl,
         confirm: Callable[[QWidget, str], bool] = ask,
         make_client: ClientFactory = client_for,
+        make_camera: CameraFactory = ContinuityCamera,
     ) -> None:
         super().__init__()
         self._make_client = make_client
+        self._make_camera = make_camera
+        self._live: LiveView | None = None
         self._confirm = confirm
         self._storage = storage
         self._data_dir = data_dir
@@ -135,6 +140,7 @@ class FitTestPage(QWidget):
         self.calibration_label = QLabel("Not calibrated.")
         self.calibration_label.setWordWrap(True)
         self.analyze_button = QPushButton("Analyze and save")
+        self.live_button = QPushButton("Live view")
         self.progress = QProgressBar()
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -157,6 +163,7 @@ class FitTestPage(QWidget):
 
         form = QFormLayout()
         form.addRow("Bike", self.bike)
+        form.addRow(self.live_button)
         form.addRow(self.import_button, self.clip_label)
         form.addRow("Test power", self.test_power_w)
         for name, box in self.measurements.items():
@@ -187,6 +194,7 @@ class FitTestPage(QWidget):
 
         self.bike.currentIndexChanged.connect(self._bike_changed)
         self.import_button.clicked.connect(self.import_clip)
+        self.live_button.clicked.connect(self.show_live_view)
         self.calibrate_button.clicked.connect(self.calibrate)
         self.analyze_button.clicked.connect(self.analyze_and_save)
         self.report_button.clicked.connect(self.view_report)
@@ -474,6 +482,24 @@ class FitTestPage(QWidget):
         self.claude_status.setText("Asking Claude about the trade-offs…")
         self._run(work, show)
 
+    def show_live_view(self) -> None:
+        """FR-12: the iPhone feed with the bike's filmed side tracked."""
+        bike_id = self.bike.currentData()
+        assert bike_id is not None, "the button needs a bike"
+        side = self._storage.load_bikes()[bike_id].side
+        self._live = LiveView(side, self._make_camera, self._track_with)
+        self._live.finished.connect(self._live_finished)
+        self._live.show()
+        self._live.start()
+        self._update_buttons()
+
+    def _live_finished(self) -> None:
+        # Deleted here, on the UI thread: the view's worker threads may hold the last reference.
+        assert self._live is not None
+        self._live.deleteLater()
+        self._live = None
+        self._update_buttons()
+
     def _summary(self, bike_id: int, test_id: int) -> FitTestSummary:
         test = self._storage.load_tests(bike_id)[test_id]
         metrics = self._storage.latest_analysis(test_id).metrics
@@ -674,6 +700,7 @@ class FitTestPage(QWidget):
         has_bike = self.bike.currentData() is not None
         self.bike.setEnabled(idle)
         self.import_button.setEnabled(idle)
+        self.live_button.setEnabled(has_bike and self._live is None)  # one camera user at a time
         self.calibrate_button.setEnabled(idle and self._clip is not None)
         self.analyze_button.setEnabled(
             idle and has_bike and self._clip is not None and self._calibration is not None

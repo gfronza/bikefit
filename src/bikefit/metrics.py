@@ -75,10 +75,10 @@ def stroke_metrics(
         return [pose for i in in_stroke if (pose := _confident_pose(poses, i, *joints))]
 
     def interior(a: Joint, vertex: Joint, b: Joint) -> list[float]:
-        return [_interior(pose, a, vertex, b) for pose in frames_with(a, vertex, b)]
+        return [interior_angle(pose, a, vertex, b) for pose in frames_with(a, vertex, b)]
 
     pose_at = {i: pose for i in in_stroke if (pose := poses[i]) is not None}
-    forward = _forward(frames_with(Joint.WRIST, Joint.HIP))
+    forward = facing(frames_with(Joint.WRIST, Joint.HIP))
     tdc = min(
         (i for i in in_stroke if _confident(poses, i, *STROKE_JOINTS)),
         key=lambda i: _distance(pose_at[i], Joint.ANKLE, Joint.HIP),
@@ -93,20 +93,20 @@ def stroke_metrics(
     ]
     ankle = _running_median(
         [timestamps_s[i] for i in ankle_frames],
-        [_interior(pose_at[i], Joint.KNEE, Joint.ANKLE, Joint.FOOT) for i in ankle_frames],
+        [interior_angle(pose_at[i], Joint.KNEE, Joint.ANKLE, Joint.FOOT) for i in ankle_frames],
         ANKLE_SMOOTHING_S,
     )
     metrics = {
-        Metric.KNEE_BDC: _interior(pose_at[bdc], Joint.HIP, Joint.KNEE, Joint.ANKLE),
-        Metric.KNEE_TDC: _interior(pose_at[tdc], Joint.HIP, Joint.KNEE, Joint.ANKLE),
+        Metric.KNEE_BDC: interior_angle(pose_at[bdc], Joint.HIP, Joint.KNEE, Joint.ANKLE),
+        Metric.KNEE_TDC: interior_angle(pose_at[tdc], Joint.HIP, Joint.KNEE, Joint.ANKLE),
         Metric.HIP_TDC: min(interior(Joint.SHOULDER, Joint.HIP, Joint.KNEE)),
         Metric.TORSO: statistics.fmean(
-            _torso(pose, forward) for pose in frames_with(Joint.SHOULDER, Joint.HIP)
+            torso_angle(pose, forward) for pose in frames_with(Joint.SHOULDER, Joint.HIP)
         )
         - road_tilt_deg,
         Metric.SHOULDER: statistics.fmean(interior(Joint.HIP, Joint.SHOULDER, Joint.ELBOW)),
         Metric.ELBOW: statistics.fmean(interior(Joint.SHOULDER, Joint.ELBOW, Joint.WRIST)),
-        Metric.ANKLE_BDC: _interior(pose_at[bdc], Joint.KNEE, Joint.ANKLE, Joint.FOOT),
+        Metric.ANKLE_BDC: interior_angle(pose_at[bdc], Joint.KNEE, Joint.ANKLE, Joint.FOOT),
         Metric.ANKLE_RANGE: max(ankle) - min(ankle),
     }
     return metrics, KeyFrames(bdc=bdc, tdc=tdc, three_oclock=three_oclock)
@@ -120,7 +120,7 @@ def summarize(per_stroke: Sequence[Mapping[Metric, float]]) -> dict[Metric, Summ
     return summaries
 
 
-def _forward(poses: Iterable[Pose]) -> float:
+def facing(poses: Iterable[Pose]) -> float:
     """+1 if the rider faces image right, -1 if left: the hands are ahead of the hip."""
     return 1.0 if statistics.median(p[Joint.WRIST].x - p[Joint.HIP].x for p in poses) > 0 else -1.0
 
@@ -169,13 +169,13 @@ def _confident(poses: Sequence[Pose | None], index: int, *joints: Joint) -> bool
     return _confident_pose(poses, index, *joints) is not None
 
 
-def _interior(pose: Pose, a: Joint, vertex: Joint, b: Joint) -> float:
+def interior_angle(pose: Pose, a: Joint, vertex: Joint, b: Joint) -> float:
     ax, ay = pose[a].x - pose[vertex].x, pose[a].y - pose[vertex].y
     bx, by = pose[b].x - pose[vertex].x, pose[b].y - pose[vertex].y
     return math.degrees(abs(math.atan2(ax * by - ay * bx, ax * bx + ay * by)))
 
 
-def _torso(pose: Pose, forward: float) -> float:
+def torso_angle(pose: Pose, forward: float) -> float:
     """Hip-to-shoulder line against horizontal: 0 is flat, 90 upright."""
     up = pose[Joint.HIP].y - pose[Joint.SHOULDER].y
     ahead = forward * (pose[Joint.SHOULDER].x - pose[Joint.HIP].x)

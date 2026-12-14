@@ -36,3 +36,7 @@ class FormError(BikefitError):
 
 class ClaudeError(BikefitError):
     """A Claude call that couldn't be made or was refused."""
+
+
+class CameraError(BikefitError):
+    """The live camera can't be found, opened or kept at the needed format."""

@@ -11,6 +11,10 @@ dependencies = [
     "mediapipe>=1.3",
     # MediaPipe depends on the contrib build; plain opencv-python would clobber its cv2.
     "opencv-contrib-python>=4.10",
+    "pyobjc-framework-avfoundation>=13.1",
+    "pyobjc-framework-coremedia>=13.1",
+    "pyobjc-framework-libdispatch>=13.1",
+    "pyobjc-framework-quartz>=13.1",
     "pyside6-essentials>=6.9",
     "pyyaml>=6",
 ]
@@ -50,4 +54,9 @@ testpaths = ["tests"]
 [[tool.mypy.overrides]]
 # MediaPipe ships neither type stubs nor a py.typed marker.
 module = ["mediapipe", "mediapipe.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# PyObjC ships no type stubs; the camera helper wraps it behind typed functions.
+module = ["AVFoundation", "CoreMedia", "Quartz", "libdispatch", "objc", "Foundation"]
 ignore_missing_imports = true

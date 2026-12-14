@@ -18,17 +18,20 @@ from PySide6.QtWidgets import QApplication, QTabWidget
 from test_analysis import FIXTURES, INFO, CirclingAnkleTracker
 from test_claude import unreachable
 from test_clips import stored
+from test_live import FakeCamera
 from test_recommendations import GOOD, GOOD_ITEMS, MODEL, FakeClaude, record, streamed
 from test_storage import CALIBRATION
 
 from bikefit.app import MainWindow
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import Pixel, Point
+from bikefit.camera import FrameHandler
 from bikefit.claude import ClaudeCall, save_api_key
 from bikefit.clips import clip_usage_bytes, delete_clip
 from bikefit.errors import StorageError
 from bikefit.fit_test import FitTest
 from bikefit.fit_test_page import FitTestPage
+from bikefit.live_view import LiveView
 from bikefit.metrics import Metric, Summary
 from bikefit.presets import install_presets
 from bikefit.profile import Discipline, Profile
@@ -1181,3 +1184,41 @@ def test_frames_to_fit_onto_are_the_other_bikes(
     page.refresh_bikes()  # every tab switch refreshes
 
     assert page.new_frame.currentText() == "Later"
+
+
+def test_live_view_tracks_the_bikes_filmed_side(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-12
+    sides: list[Side] = []
+    cameras: list[FakeCamera] = []
+
+    def track_with(side: Side) -> nullcontext[Tracker]:
+        sides.append(side)
+        return nullcontext(fakes.tracker)
+
+    def make_camera(on_frame: FrameHandler) -> FakeCamera:
+        cameras.append(FakeCamera(on_frame))
+        return cameras[-1]
+
+    page = FitTestPage(storage, data_dir, track_with=track_with, make_camera=make_camera)
+    assert not page.live_button.isEnabled()  # no bike yet
+    storage.add_bike(replace(TERRAVOX, side=Side.RIGHT))
+    page.refresh_bikes()
+
+    page.live_button.click()
+    deadline = time.monotonic() + 10
+    while not cameras or not sides:
+        assert time.monotonic() < deadline, "the live view never started"
+        time.sleep(0.005)
+        QApplication.processEvents()
+
+    assert sides == [Side.RIGHT]
+    assert not page.live_button.isEnabled()  # one camera user at a time
+    (view,) = [w for w in QApplication.topLevelWidgets() if isinstance(w, LiveView)]
+    view.close()
+    deadline = time.monotonic() + 10
+    while not page.live_button.isEnabled():
+        assert time.monotonic() < deadline, "the live view was never released"
+        time.sleep(0.005)
+        QApplication.processEvents()
+    assert cameras[0].stopped.is_set()
