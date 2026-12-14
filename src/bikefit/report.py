@@ -67,6 +67,7 @@ def render_report(
     flags.extend(extra_flags)
     flag = "\n".join(f'<p class="flag">{escape(text)}</p>' for text in flags)
     metrics = _metrics_table(analysis, preset, calibration is not None)
+    snapshot = "" if setup is None else _setup_section(setup)
     comparison = (
         ""
         if setup is None or previous is None or calibration is None
@@ -90,7 +91,7 @@ dl {{ display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; 
 dt {{ font-weight: 600; }}
 dd {{ margin: 0; }}
 table {{ border-collapse: collapse; }}
-th, td {{ padding: 0.2rem 0.8rem; text-align: right; }}
+th, td {{ padding: 0.2rem 0.8rem; text-align: right; white-space: pre-line; }}
 th:first-child, td:first-child {{ text-align: left; }}
 img {{ width: 100%; }}
 .flag {{ padding: 0.5rem 0.8rem; background: #fff3cd; border-left: 4px solid #d39e00; }}
@@ -104,6 +105,7 @@ img {{ width: 100%; }}
 </dl>
 <h2>Metrics</h2>
 {metrics}
+{snapshot}
 {comparison}
 <h2>Key positions</h2>
 {key_figures}
@@ -112,6 +114,15 @@ img {{ width: 100%; }}
 </body>
 </html>
 """
+
+
+def _setup_section(setup: Setup) -> str:
+    """FR-5: what the rider typed in for this test."""
+    rows = "\n".join(
+        _row(label, _setup_value(getattr(setup, name), unit))
+        for name, (label, unit) in SETUP_FIELDS.items()
+    )
+    return f"<h2>Setup</h2>\n<table>\n{rows}\n</table>"
 
 
 def _comparison_section(

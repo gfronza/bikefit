@@ -1,5 +1,6 @@
 import dataclasses
 import math
+import re
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,9 +12,10 @@ from test_analysis import FIXTURES, INFO, CirclingAnkleTracker
 from bikefit.analysis import analyze
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import Calibration, Point
+from bikefit.comparison import PreviousTest
 from bikefit.errors import SetupError, StorageError
 from bikefit.fit_test import analyze_for_test, profile_flags, store_clip
-from bikefit.metrics import Metric
+from bikefit.metrics import Metric, Summary
 from bikefit.presets import install_presets
 from bikefit.profile import Discipline, Profile
 from bikefit.setup_snapshot import Setup
@@ -80,6 +82,50 @@ def test_analyzes_a_clip_against_the_bikes_preset(tmp_path: Path) -> None:
     assert "Cadence 120 rpm is more than 5 rpm off your 90 rpm target" in record.report_html
     assert "Test power 200 W is more than 5 W off your standard 180 W" in record.report_html
     assert seen == [(n, clip.frame_count) for n in range(1, clip.frame_count + 1)]
+
+
+def test_the_report_has_every_section_in_one_file(tmp_path: Path) -> None:  # AC-25
+    install_presets(tmp_path)
+    clip = read_clip(FIXTURES / "hevc_240fps_dropped.mov")
+    setup = Setup(
+        test_power_w=200,
+        stem_length_mm=100,
+        saddle_model="Argo <Pro>",
+        notes="Day 1.\nCleats & pedals.",
+    )
+    previous = PreviousTest(
+        datetime(2026, 12, 7, 18, 5, tzinfo=UTC),
+        dataclasses.replace(setup, stem_length_mm=110),
+        CALIBRATION.measurements,
+        {Metric.KNEE_BDC: Summary(140.0, 1.0)},
+    )
+
+    html = analyze_for_test(
+        clip,
+        BIKE,
+        setup,
+        CALIBRATION,
+        PROFILE,
+        previous,
+        tmp_path,
+        track_with=lambda side: nullcontext(CirclingAnkleTracker()),
+        now=lambda: NOW,
+    ).report_html
+
+    for caption in ("BDC, ", "TDC, ", "3 o&#x27;clock, "):  # annotated frames
+        assert f"<figcaption>{caption}" in html
+    assert "<th>Metric</th><th>Median</th><th>IQR</th><th>Target</th>" in html
+    assert "<dt>Quality score</dt><dd>100%</dd>" in html
+    assert '<p class="flag">Cadence 120 rpm' in html
+    snapshot = html.split("<h2>Setup</h2>")[1].split("</table>")[0]
+    assert "<td>Stem length</td><td>100 mm</td></tr>" in snapshot
+    assert "<td>Saddle model</td><td>Argo &lt;Pro&gt;</td></tr>" in snapshot
+    assert "<td>Notes</td><td>Day 1.\nCleats &amp; pedals.</td></tr>" in snapshot
+    assert "<td>Crank length</td><td>not recorded</td></tr>" in snapshot
+    assert "<h2>Since the previous test</h2>" in html
+    # Offline: every image is inline and nothing is fetched.
+    assert re.findall(r'(?:src|href)="(?!data:)', html) == []
+    assert "url(" not in html and "@import" not in html and "<script" not in html
 
 
 def test_measures_torso_against_the_calibrated_axle_line(tmp_path: Path) -> None:  # FR-10
