@@ -333,6 +333,9 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   | Camera distance D | 2000–5000 mm |
   | Power | 50–500 W |
 
+  - Amended 2026-12-14: spacer stack 15–80 mm. FR-31.a measures the stack to the stem's
+    centreline, so a stem with no spacers already reads about 20 mm.
+
 - **FR-46:** The system MAY let the rider replace any guide illustration with their own photo,
   and restore the default.
 
