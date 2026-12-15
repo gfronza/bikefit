@@ -31,6 +31,14 @@ HINTS = {
     Point.BAR: " (top of the hood, where your palm rests)",
 }
 MARKER = QColor(255, 40, 200)  # magenta: rare on bikes and rooms
+MAGNIFIER = QSizeF(200, 200)  # under the example
+ZOOM = 4  # screen pixels per frame pixel in the magnifier
+NUDGES = {
+    Qt.Key.Key_Left: (-1, 0),
+    Qt.Key.Key_Right: (1, 0),
+    Qt.Key.Key_Up: (0, -1),
+    Qt.Key.Key_Down: (0, 1),
+}
 
 
 class CalibrationView(QWidget):
@@ -47,16 +55,23 @@ class CalibrationView(QWidget):
         self._shown = QRectF(0, 0, round(width * self._scale), round(height * self._scale))
         self._examples = {point: QSvgRenderer(str(click_example(point))) for point in Point}
         self._clicks: list[Pixel] = []
+        self._magnified: Pixel | None = None
+        """The frame point at the magnifier's centre: the pointer's, or the last click's."""
         self.accepted = False
         self.setWindowTitle("BikeFit calibration")
+        self.setMouseTracking(True)
         self.setFixedSize(
             round(self._shown.width() + EXAMPLE.width()),
-            round(max(self._shown.height(), EXAMPLE.height())) + PROMPT_HEIGHT,
+            round(max(self._shown.height(), EXAMPLE.height() + MAGNIFIER.height())) + PROMPT_HEIGHT,
         )
 
     @property
     def example_area(self) -> QRectF:
         return QRectF(self._shown.topRight(), EXAMPLE)
+
+    @property
+    def magnifier_area(self) -> QRectF:
+        return QRectF(self.example_area.bottomLeft(), MAGNIFIER)
 
     def asked(self) -> Point | None:
         """The point the next click sets, or None once all six are in."""
@@ -70,20 +85,33 @@ class CalibrationView(QWidget):
         if (point := self.asked()) is not None:
             return (
                 f"Click the {point.value}{HINTS.get(point, '')}: "
-                f"{len(self._clicks) + 1} of {len(Point)}. Backspace undoes."
+                f"{len(self._clicks) + 1} of {len(Point)}. Arrow keys move the last point;"
+                " Backspace undoes."
             )
-        return "All six points set. Enter saves; Backspace undoes."
+        return "All six points set. Enter saves; arrow keys move the last point; Backspace undoes."
+
+    @override
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        position = event.position()
+        if self._shown.contains(position):
+            self._magnified = (position.x() / self._scale, position.y() / self._scale)
+            self.update()
 
     @override
     def mousePressEvent(self, event: QMouseEvent) -> None:
         position = event.position()
         if len(self._clicks) < len(Point) and self._shown.contains(position):
             self._clicks.append((position.x() / self._scale, position.y() / self._scale))
+            self._magnified = self._clicks[-1]
             self.update()
 
     @override
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() == Qt.Key.Key_Backspace and self._clicks:
+        if (nudge := NUDGES.get(Qt.Key(event.key()))) is not None and self._clicks:
+            x, y = self._clicks[-1]
+            self._clicks[-1] = self._magnified = (x + nudge[0], y + nudge[1])
+            self.update()
+        elif event.key() == Qt.Key.Key_Backspace and self._clicks:
             self._clicks.pop()
             self.update()
         elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and len(self._clicks) == len(
@@ -113,6 +141,7 @@ class CalibrationView(QWidget):
             painter.drawLine(centre - QPointF(0, 12), centre + QPointF(0, 12))
             painter.drawText(centre + QPointF(10, -10), point.value)
         painter.setClipping(False)
+        self._paint_magnifier(painter)
         prompt_top = self.height() - PROMPT_HEIGHT
         painter.fillRect(0, prompt_top, self.width(), PROMPT_HEIGHT, Qt.GlobalColor.black)
         painter.setPen(Qt.GlobalColor.white)
@@ -122,6 +151,32 @@ class CalibrationView(QWidget):
             self.prompt(),
         )
         painter.end()
+
+    def _paint_magnifier(self, painter: QPainter) -> None:
+        area = self.magnifier_area
+        painter.fillRect(area, Qt.GlobalColor.darkGray)  # beyond the frame's edge
+        if self._magnified is None:
+            return
+        centre = QPointF(*self._magnified)
+        half = QPointF(area.width(), area.height()) / (2 * ZOOM)
+        source = QRectF(centre - half, centre + half)
+        visible = source.intersected(QRectF(self._image.rect()))
+        if visible.isEmpty():
+            return
+        target = QRectF(
+            area.topLeft() + (visible.topLeft() - source.topLeft()) * ZOOM, visible.size() * ZOOM
+        )
+        painter.drawImage(target, self._image, visible)  # unsmoothed, so frame pixels stay sharp
+        painter.save()
+        painter.setClipRect(area)
+        painter.setPen(QPen(MARKER, 1))
+        middle = area.center()
+        for dx, dy in NUDGES.values():  # a gap in the middle leaves the aimed-at pixel visible
+            step = QPointF(dx, dy)
+            painter.drawLine(middle + step * 2 * ZOOM, middle + step * 6 * ZOOM)
+        for x, y in self._clicks:
+            painter.drawEllipse(middle + (QPointF(x, y) - centre) * ZOOM, 6, 6)
+        painter.restore()
 
 
 def click_points(

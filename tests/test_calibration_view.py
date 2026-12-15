@@ -147,6 +147,61 @@ def test_a_click_on_the_example_is_ignored(view: CalibrationView) -> None:
     assert view.asked() is Point.REAR_AXLE
 
 
+def magnified(view: CalibrationView, x: int, y: int) -> tuple[int, int, int]:
+    """The colour at (x, y) inside the magnifier."""
+    area = view.magnifier_area.toRect()
+    assert view.rect().contains(area)  # under the example, inside the window
+    pixel = view.grab(area).toImage().pixelColor(x, y)
+    return pixel.red(), pixel.green(), pixel.blue()
+
+
+def test_magnifies_the_frame_pixel_under_the_pointer_four_times() -> None:  # AC-7
+    frame = np.zeros((360, 640, 3), np.uint8)
+    frame[120, 200] = (0, 0, 255)  # one red pixel, in BGR
+    view = CalibrationView(frame, max_size=(320, 400))
+    view.show()
+
+    QTest.mouseMove(view, QPoint(100, 60))  # frame pixel (200, 120) at half size
+
+    # The 200 px magnifier's centre is that pixel, drawn 4 px wide: columns and rows 100-103.
+    assert magnified(view, 102, 102) == (255, 0, 0)
+    assert magnified(view, 103, 101) == (255, 0, 0)
+    assert magnified(view, 98, 102) == (0, 0, 0)
+    assert magnified(view, 102, 105) == (0, 0, 0)
+
+
+def test_the_magnifier_is_empty_until_the_pointer_is_on_the_frame(view: CalibrationView) -> None:
+    QTest.mouseMove(view, view.example_area.center().toPoint())
+
+    assert magnified(view, 102, 102) == (128, 128, 128)  # Qt's dark grey
+
+
+def test_arrow_keys_move_the_last_click_one_frame_pixel(view: CalibrationView) -> None:  # AC-7
+    for at in CLICKS:
+        click(view, at)
+    for key in (Qt.Key.Key_Right, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Left):
+        QTest.keyClick(view, key)
+    QTest.keyClick(view, Qt.Key.Key_Return)
+
+    points = view.points()
+    assert points is not None
+    assert points[Point.BAR] == (521.0, 99.0)
+    assert points[Point.SADDLE_NOSE] == (300.0, 76.0)
+
+
+def test_the_magnifier_follows_a_nudged_click() -> None:
+    frame = np.zeros((360, 640, 3), np.uint8)
+    frame[120, 201] = (0, 0, 255)  # red, one pixel right of the click
+    view = CalibrationView(frame, max_size=(320, 400))
+    view.show()
+    click(view, QPoint(100, 60))  # frame pixel (200, 120)
+    assert magnified(view, 102, 102) == (0, 0, 0)
+
+    QTest.keyClick(view, Qt.Key.Key_Right)
+
+    assert magnified(view, 102, 102) == (255, 0, 0)
+
+
 def test_closing_without_saving_gives_no_points(view: CalibrationView) -> None:
     for at in CLICKS:
         click(view, at)
