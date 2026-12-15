@@ -355,6 +355,34 @@ def test_a_wheelbase_outside_its_range_is_confirmed_before_clicking(
     assert fakes.clicked_frames == []
 
 
+def test_the_wheelbase_and_test_guides_use_ranges_changed_in_settings(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-45
+    storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    storage.set_typical_ranges({"wheelbase_mm": (100, 1300), "test_power_w": (40, 900)})
+    expected = {
+        "wheelbase_mm": "Unit: mm. Typical range: 100 to 1300 mm.",
+        "test_power_w": "Unit: W. Typical range: 40 to 900 W.",
+    }
+    for name, facts in expected.items():
+        help_button = page.findChild(QToolButton, f"help:{name}")
+        assert help_button is not None
+        help_button.click()
+        (guide,) = [w for w in QApplication.topLevelWidgets() if isinstance(w, GuideDialog)]
+        assert guide.facts.text() == facts
+        guide.close()
+        QApplication.sendPostedEvents()
+    page.import_button.click()
+    wait_idle(page)
+    page.wheelbase_mm.setText("106.7")
+
+    page.calibrate_button.click()
+
+    assert fakes.asked == []
+    assert len(fakes.clicked_frames) == 1
+
+
 def test_the_setup_fields_open_their_guides(
     storage: Storage, data_dir: Path, fakes: Fakes
 ) -> None:  # FR-42

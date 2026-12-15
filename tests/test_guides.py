@@ -141,6 +141,40 @@ def test_a_profile_value_outside_its_range_is_saved_only_when_confirmed(tmp_path
         assert page.status.text() == "Saved."
 
 
+def test_the_profile_uses_ranges_changed_in_settings(tmp_path: Path) -> None:  # FR-45
+    asked: list[str] = []
+
+    def confirm(parent: QWidget, question: str) -> bool:
+        asked.append(question)
+        return False
+
+    with Storage(tmp_path / "bikefit.db") as storage:
+        page = ProfilePage(storage, confirm=confirm)
+        storage.set_typical_ranges(  # saved in Settings while the page is open
+            {"height_mm": (1, 9001), "inseam_mm": (2, 9002), "test_power_w": (3, 9003)}
+        )
+        for button in help_buttons(page).values():
+            button.click()
+            dialog = opened_guide()
+            facts = dialog.facts.text()
+            dialog.close()
+            QApplication.sendPostedEvents()  # let the closed dialog be deleted
+            assert facts in {
+                "Unit: mm. Typical range: 1 to 9001 mm.",
+                "Unit: mm. Typical range: 2 to 9002 mm.",
+                "Unit: W. Typical range: 3 to 9003 W.",
+            }, facts
+        page.height_mm.setValue(2500)
+        page.inseam_mm.setValue(1100)
+        page.target_cadence_rpm.setValue(90)
+        page.test_power_w.setValue(600)
+
+        page.save_button.click()
+
+        assert asked == []
+        assert page.status.text() == "Saved."
+
+
 def test_the_camera_setup_guide_covers_each_part_of_the_setup() -> None:  # FR-44
     parent = QWidget()  # Qt deletes the guide with its parent
     guide = CameraSetupGuide(parent)
