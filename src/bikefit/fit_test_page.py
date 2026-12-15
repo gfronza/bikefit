@@ -1,4 +1,5 @@
 import math
+import subprocess
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -93,6 +94,11 @@ def choose_clip(parent: QWidget) -> Path | None:
     return Path(path) if path else None
 
 
+def reveal_in_finder(path: Path) -> None:
+    """Select the file in a Finder window; raises CalledProcessError if Finder can't."""
+    subprocess.run(["/usr/bin/open", "-R", str(path)], check=True, capture_output=True, text=True)
+
+
 def now() -> datetime:
     return datetime.now().astimezone()
 
@@ -112,6 +118,7 @@ class FitTestPage(QWidget):
         track_with: TrackerFactory = MediaPipeTracker,
         clock: Callable[[], datetime] = now,
         open_url: Callable[[QUrl], object] = QDesktopServices.openUrl,
+        reveal: Callable[[Path], None] = reveal_in_finder,
         confirm: Confirm = ask,
         make_client: ClientFactory = client_for,
         make_camera: CameraFactory = ContinuityCamera,
@@ -130,6 +137,7 @@ class FitTestPage(QWidget):
         self._track_with = track_with
         self._clock = clock
         self._open_url = open_url
+        self._reveal = reveal
         self._clip: Clip | None = None
         self._calibration: Calibration | None = None
         self._job: Job | None = None
@@ -173,6 +181,7 @@ class FitTestPage(QWidget):
         self.explain_button = QPushButton("Explain differences")
         self.explain_button.setToolTip("Select two tests (⌘-click) to compare.")
         self.tests.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+        self.show_clip_button = QPushButton("Show clip in Finder")
         self.delete_clip_button = QPushButton("Delete clip")
         self.new_frame = QComboBox()
         self.new_frame.setToolTip(
@@ -207,6 +216,7 @@ class FitTestPage(QWidget):
         history.addWidget(self.reanalyze_button)
         history.addWidget(self.regenerate_button)
         history.addWidget(self.explain_button)
+        history.addWidget(self.show_clip_button)
         history.addWidget(self.delete_clip_button)
         history.addWidget(self.new_frame)
         history.addWidget(self.fit_frame_button)
@@ -227,6 +237,7 @@ class FitTestPage(QWidget):
         self.regenerate_button.clicked.connect(self.regenerate)
         self.explain_button.clicked.connect(self.explain_differences)
         self.tests.itemSelectionChanged.connect(self._update_buttons)
+        self.show_clip_button.clicked.connect(self.show_clip)
         self.delete_clip_button.clicked.connect(self.delete_clip)
         self.fit_frame_button.clicked.connect(self.fit_new_frame)
         self.wheelbase_mm.textChanged.connect(self._wheelbase_changed)
@@ -618,6 +629,18 @@ class FitTestPage(QWidget):
             f"test-{test_id}.html", complete_report(record.report_html, record.recommendations)
         )
 
+    def show_clip(self) -> None:
+        item = self._selected_test()
+        bike_id = self.bike.currentData()
+        assert item is not None and bike_id is not None, "the button needs a test"
+        test = self._storage.load_tests(bike_id)[item.data(Qt.ItemDataRole.UserRole)]
+        assert test.clip_file is not None, "the button needs a stored clip"
+        self.status.clear()
+        try:
+            self._reveal(self._data_dir / "clips" / test.clip_file)
+        except subprocess.CalledProcessError as err:
+            self.status.setText(f"Couldn't show the clip in Finder: {err.stderr.strip()}")
+
     def delete_clip(self) -> None:
         item = self._selected_test()
         assert item is not None, "the button needs a test"
@@ -826,6 +849,7 @@ class FitTestPage(QWidget):
         item = self._selected_test()
         has_clip = item is not None and bool(item.data(_HAS_CLIP_ROLE))
         self.reanalyze_button.setEnabled(idle and has_clip)  # AC-35: not without the clip
+        self.show_clip_button.setEnabled(has_clip)
         self.delete_clip_button.setEnabled(idle and has_clip)
         self.regenerate_button.setEnabled(idle and item is not None)
         self.explain_button.setEnabled(idle and len(self.tests.selectedItems()) == 2)

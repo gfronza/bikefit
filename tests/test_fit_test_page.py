@@ -3,7 +3,7 @@ import re
 import shutil
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -31,7 +31,7 @@ from bikefit.claude import ClaudeCall, save_api_key
 from bikefit.clips import clip_usage_bytes, delete_clip
 from bikefit.errors import StorageError
 from bikefit.fit_test import FitTest
-from bikefit.fit_test_page import MEASUREMENTS, FitTestPage
+from bikefit.fit_test_page import MEASUREMENTS, FitTestPage, reveal_in_finder
 from bikefit.guide_widgets import CameraSetupGuide, GuideDialog
 from bikefit.guided import Durations
 from bikefit.guided_view import GuidedTest
@@ -63,6 +63,7 @@ class Fakes:
         self.clicks: dict[Point, Pixel] | None = CLICKS
         self.clicked_frames: list[MatLike] = []
         self.opened: list[QUrl] = []
+        self.revealed: list[Path] = []
         self.tracker: Tracker = CirclingAnkleTracker()
         self.now = NOW
         self.answer = True
@@ -104,7 +105,12 @@ def fakes(tmp_path: Path) -> Fakes:
     return Fakes(clip)
 
 
-def page_for(storage: Storage, data_dir: Path, fakes: Fakes) -> FitTestPage:
+def page_for(
+    storage: Storage,
+    data_dir: Path,
+    fakes: Fakes,
+    reveal: Callable[[Path], None] | None = None,
+) -> FitTestPage:
     return FitTestPage(
         storage,
         data_dir,
@@ -113,6 +119,7 @@ def page_for(storage: Storage, data_dir: Path, fakes: Fakes) -> FitTestPage:
         track_with=fakes.track_with,
         clock=lambda: fakes.now,
         open_url=fakes.opened.append,
+        reveal=reveal or fakes.revealed.append,
         confirm=fakes.confirm,
         make_client=lambda key: fakes.claude.client(key),
     )
@@ -752,11 +759,44 @@ def test_a_tests_clip_can_be_deleted_keeping_the_test_and_its_report(
     assert page.status.text() == "Clip deleted; the test and its report are kept."
     assert page.tests.currentItem().text() == "2026-12-14 09:30 · IMG_0001.MOV (deleted) · 180 W"
     assert not page.delete_clip_button.isEnabled()
+    assert not page.show_clip_button.isEnabled()
     assert not page.reanalyze_button.isEnabled()  # AC-35
     page.report_button.click()
     (url,) = fakes.opened
     assert Path(url.toLocalFile()).read_text(encoding="utf-8") == (
         complete_report(storage.latest_analysis(test_id).report_html, None)
+    )
+
+
+def test_a_tests_stored_clip_is_shown_in_finder(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-37, AC-35
+    stored(storage, data_dir / "clips", "a.mov")
+    stored(storage, data_dir / "clips", "b.mov")
+    page = page_for(storage, data_dir, fakes)
+    assert not page.show_clip_button.isEnabled()
+
+    page.status.setText("Couldn't show the clip in Finder: an earlier failure.")
+
+    page.tests.setCurrentRow(1)
+    page.show_clip_button.click()
+
+    assert fakes.revealed == [data_dir / "clips" / "b.mov"]
+    assert page.status.text() == ""
+
+
+def test_a_clip_finder_cant_find_is_reported(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    stored(storage, data_dir / "clips", "a.mov")
+    (data_dir / "clips" / "a.mov").unlink()  # removed by hand, so the test still points at it
+    page = page_for(storage, data_dir, fakes, reveal=reveal_in_finder)
+    page.tests.setCurrentRow(0)
+
+    page.show_clip_button.click()
+
+    assert page.status.text() == (
+        f"Couldn't show the clip in Finder: The file {data_dir / 'clips' / 'a.mov'} does not exist."
     )
 
 
