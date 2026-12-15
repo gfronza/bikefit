@@ -1417,6 +1417,8 @@ def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
     assert len(fakes.clicked_frames) == 1  # one still, one calibration
     wait_for(lambda: page.guided_button.isEnabled())  # the window closed itself
     assert page.bike.isEnabled()
+    assert not page.calibrate_button.isEnabled()  # no clip frame shows the saddle unoccluded
+    assert not page.frame_s.isEnabled()
     page.analyze_button.click()  # say, after fixing a typo in the setup: reads the kept copy
     wait_idle(page)
     assert page.status.text().startswith("Saved")

@@ -806,7 +806,10 @@ class FitTestPage(QWidget):
         self.import_button.setEnabled(idle)
         self.live_button.setEnabled(has_bike and self._live is None)  # one camera user at a time
         self.guided_button.setEnabled(idle and has_bike and self._live is None)
-        self.calibrate_button.setEnabled(idle and self._clip is not None)
+        # A guided clip has the rider on the bike throughout; its calibration came from a still.
+        from_still = self._calibration is not None and self._calibration.frame_s < 0
+        self.calibrate_button.setEnabled(idle and self._clip is not None and not from_still)
+        self.frame_s.setEnabled(self._clip is not None and not from_still)
         self.analyze_button.setEnabled(
             idle and has_bike and self._clip is not None and self._calibration is not None
         )
