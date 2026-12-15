@@ -359,9 +359,14 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
 
 - **NFR-1: Live latency.** The overlay shall render at 24 fps or more, with 200 ms or less from
   camera frame to overlay, for a 1080p live feed on an Apple Silicon M1 or newer.
+  - Amended 2026-12-15: the live feed is 1920x1440 (4:3) at 60 fps, not 1080p. At 1x, the
+    iPhone's widest view for apps, 16:9 couldn't fit the whole bike and rider in the rider's room,
+    and 4:3 shows a third more height at the same width. The targets are unchanged.
 - **NFR-2: Analysis time.** A report shall be ready within 3 minutes for a 45 s capture at 1080p
   60 fps, and within 12 minutes at 1080p 240 fps, on an M1 Pro or equivalent. Excluded: Claude
   response time.
+  - Amended 2026-12-15: a guided capture is 1920x1440 at 60 fps (see NFR-1) and keeps the
+    3-minute target. Imported clips keep the 1080p targets.
 - **NFR-3: Repeatability.** Two back-to-back tests with no setup change shall produce medians that
   differ by at most:
   - 2° for knee angles
@@ -485,6 +490,7 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
 - **AC-12:** Given a connected Continuity Camera at 1080p, when live view runs for 60 s, then the
   filmed-side skeleton and rolling angles are drawn on every displayed frame. The measured display
   rate and latency meet NFR-1.
+  - Amended 2026-12-15: the feed is 1920x1440 at 60 fps (see NFR-1).
 - **AC-13:** Given the default durations, when the guided sequence runs, then capture starts
   after 120 s of warm-up, stops on its own at 45 s, and the clip is saved. Given durations of
   60 s and 30 s, then the sequence uses them.
@@ -685,6 +691,9 @@ NFR-5 (scale) is a statement of scope and has no test.
      over the ride, with no hunting. A 48 s ride analysed with 54 of 55 strokes usable. 2 of 6
      sessions started at 30 fps, so capture must check the delivered rate and restart.
      Method: `spikes/avfoundation_probe.py`, `spikes/continuity_probe.py`.
+   - Amended 2026-12-15: the helper takes the iPhone's 1920x1440 (4:3) 60 fps format instead of
+     1920x1080. Apps get 1x as the widest zoom (the ultra-wide lens comes only with Center Stage,
+     which must stay off), and 16:9 couldn't fit the whole bike and rider in the rider's room.
 5. **Preset contents.** Which sources set the starting ranges for the three presets (e.g. Holmes
    25–35° knee flexion at BDC, which is 145–155° interior)? Or will you supply your own?
    - Amended 2026-12-13: answered: ship the researched ranges in `docs/preset-ranges.md`. They
