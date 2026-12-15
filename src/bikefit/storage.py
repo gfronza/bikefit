@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import asdict, astuple, fields
 from datetime import datetime
 from pathlib import Path
@@ -380,6 +381,28 @@ class Storage:
                 )
         except sqlite3.Error as err:
             raise StorageError(f"can't save the durations: {err}") from err
+
+    def typical_ranges(self) -> dict[str, tuple[float, float]]:
+        """FR-45: the typical ranges the rider changed, as (low, high) by guide name."""
+        with self._db:
+            row = self._db.execute(
+                "SELECT value FROM setting WHERE name = 'typical_ranges'"
+            ).fetchone()
+        if row is None:
+            return {}
+        return {name: (low, high) for name, (low, high) in json.loads(row[0]).items()}
+
+    def set_typical_ranges(self, changed: Mapping[str, tuple[float, float]]) -> None:
+        """Replace every changed range; an empty mapping restores all the defaults."""
+        try:
+            with self._db:
+                self._db.execute(
+                    "INSERT INTO setting (name, value) VALUES ('typical_ranges', ?)"
+                    " ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+                    (json.dumps(changed),),
+                )
+        except sqlite3.Error as err:
+            raise StorageError(f"can't save the typical ranges: {err}") from err
 
     def add_claude_call(self, call: ClaudeCall) -> None:
         try:

@@ -3,7 +3,15 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import cast
 
-from PySide6.QtWidgets import QFormLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QWidget
+from PySide6.QtWidgets import (
+    QFormLayout,
+    QGridLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QWidget,
+)
 
 from bikefit.background import Job
 from bikefit.claude import (
@@ -19,12 +27,13 @@ from bikefit.errors import BikefitError, StorageError
 from bikefit.fit_test_page import now
 from bikefit.guide_widgets import ask
 from bikefit.guided import Durations
+from bikefit.guides import GUIDES, guide
 from bikefit.storage import Storage
 
 
 class SettingsPage(QWidget):
     """The Claude connection (FR-40, FR-41), the guided test's durations (FR-13), the space
-    stored clips take (NFR-10), and deleting old ones (FR-37)."""
+    stored clips take (NFR-10), deleting old ones (FR-37), and the typical ranges (FR-45)."""
 
     def __init__(
         self,
@@ -67,6 +76,21 @@ class SettingsPage(QWidget):
         self.capture_s.setSuffix(" s")
         self.capture_s.setValue(durations.capture_s)
         self.save_durations_button = QPushButton("Save durations")
+        ranges = QGridLayout()
+        self.ranges: dict[str, tuple[QSpinBox, QSpinBox]] = {}
+        for row, (name, default) in enumerate(GUIDES.items()):
+            low, high = QSpinBox(), QSpinBox()
+            for box in (low, high):
+                box.setRange(-100_000, 100_000)
+                box.setSuffix("°" if default.unit == "°" else f" {default.unit}")
+            ranges.addWidget(QLabel(default.title), row, 0)
+            ranges.addWidget(low, row, 1)
+            ranges.addWidget(QLabel("to"), row, 2)
+            ranges.addWidget(high, row, 3)
+            self.ranges[name] = (low, high)
+        self.save_ranges_button = QPushButton("Save typical ranges")
+        self.restore_ranges_button = QPushButton("Restore default ranges")
+        self._show_ranges()
         self.status = QLabel()
         self.status.setWordWrap(True)
 
@@ -81,12 +105,16 @@ class SettingsPage(QWidget):
         form.addRow(self.save_durations_button)
         form.addRow("Stored clips use", self.usage)
         form.addRow(self.prune_button, self.age_days)
+        form.addRow("Typical ranges", ranges)
+        form.addRow(self.save_ranges_button, self.restore_ranges_button)
         form.addRow(self.status)
 
         self.prune_button.clicked.connect(self.prune)
         self.save_key_button.clicked.connect(self.save_key)
         self.save_model_button.clicked.connect(self.save_model)
         self.save_durations_button.clicked.connect(self.save_durations)
+        self.save_ranges_button.clicked.connect(self.save_ranges)
+        self.restore_ranges_button.clicked.connect(self.restore_ranges)
         self.test_button.clicked.connect(self.test_connection)
         self.refresh()
 
@@ -114,6 +142,46 @@ class SettingsPage(QWidget):
             f"Guided tests will warm up for {self.warm_up_s.value()} s"
             f" and record for {self.capture_s.value()} s."
         )
+
+    def save_ranges(self) -> None:
+        typed = {
+            name: (float(low.value()), float(high.value()))
+            for name, (low, high) in self.ranges.items()
+        }
+        if backwards := [GUIDES[name].title for name, (low, high) in typed.items() if low >= high]:
+            self.status.setText(
+                f"Ranges not saved: {', '.join(backwards)} must start below where it ends."
+            )
+            return
+        changed = {
+            name: (low, high)
+            for name, (low, high) in typed.items()
+            if (low, high) != (GUIDES[name].low, GUIDES[name].high)
+        }
+        try:
+            self._storage.set_typical_ranges(changed)
+        except StorageError as err:
+            self.status.setText(f"Ranges not saved: {err}.")
+            return
+        self.status.setText("Typical ranges saved; warnings and guides use them from now on.")
+
+    def restore_ranges(self) -> None:
+        if not self._confirm(self, "Restore every typical range to its default?"):
+            return
+        try:
+            self._storage.set_typical_ranges({})
+        except StorageError as err:
+            self.status.setText(f"Ranges not restored: {err}.")
+            return
+        self._show_ranges()
+        self.status.setText("Typical ranges restored to their defaults.")
+
+    def _show_ranges(self) -> None:
+        changed = self._storage.typical_ranges()
+        for name, (low, high) in self.ranges.items():
+            shown = guide(name, changed)
+            low.setValue(round(shown.low))
+            high.setValue(round(shown.high))
 
     def save_model(self) -> None:
         try:

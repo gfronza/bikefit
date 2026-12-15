@@ -1,6 +1,7 @@
 """Guides for the measurements the rider takes by hand (FR-42) and their typical ranges (FR-45)."""
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from bikefit.calibration import Point
@@ -157,6 +158,18 @@ GUIDES = {
         120,
     ),
 }
+
+
+type Ranges = Mapping[str, tuple[float, float]]
+"""Typical ranges the rider changed in Settings, as (low, high) by GUIDES key (FR-45)."""
+
+
+def guide(name: str, changed: Ranges) -> Guide:
+    """GUIDES[name], with the rider's typical range if they changed it."""
+    if name not in changed:
+        return GUIDES[name]
+    low, high = changed[name]
+    return replace(GUIDES[name], low=low, high=high)
 
 
 @dataclass(frozen=True, slots=True)

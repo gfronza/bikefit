@@ -196,13 +196,14 @@ class FitTestPage(QWidget):
             cameras.addWidget(button)
         form.addRow(cameras)
         form.addRow(self.import_button, self.clip_label)
-        form.addRow("Test power", with_help(self.test_power_w, "test_power_w"))
+        ranges = storage.typical_ranges
+        form.addRow("Test power", with_help(self.test_power_w, "test_power_w", ranges))
         for name, box in self.measurements.items():
             label = MEASUREMENTS[name]
-            form.addRow(f"{label[0].upper()}{label[1:]}", with_help(box, name))
+            form.addRow(f"{label[0].upper()}{label[1:]}", with_help(box, name, ranges))
         form.addRow("Saddle model", self.saddle_model)
         form.addRow("Notes", self.notes)
-        form.addRow("Wheelbase (mm)", with_help(self.wheelbase_mm, "wheelbase_mm"))
+        form.addRow("Wheelbase (mm)", with_help(self.wheelbase_mm, "wheelbase_mm", ranges))
         form.addRow("Calibration frame at", self.frame_s)
         form.addRow(self.calibrate_button, self.calibration_label)
         form.addRow(self.analyze_button, self.progress)
@@ -297,7 +298,8 @@ class FitTestPage(QWidget):
         bike_id = self.bike.currentData()
         tests = {} if bike_id is None else self._storage.load_tests(bike_id)
         kept = {"wheelbase_mm": tests[max(tests)].calibration.wheelbase_mm} if tests else {}
-        return confirm_typical(self, {"wheelbase_mm": wheelbase_mm}, self._confirm, kept)
+        ranges = self._storage.typical_ranges()
+        return confirm_typical(self, {"wheelbase_mm": wheelbase_mm}, self._confirm, ranges, kept)
 
     def _show_calibration(self, where: str) -> None:
         assert self._calibration is not None
@@ -319,7 +321,8 @@ class FitTestPage(QWidget):
             self.status.setText(f"Not analyzed: {err}.")
             return
         last = self._storage.last_setup(bike_id)
-        if not confirm_typical(self, _guided(setup), self._confirm, _guided(last)):
+        ranges = self._storage.typical_ranges()
+        if not confirm_typical(self, _guided(setup), self._confirm, ranges, _guided(last)):
             self.status.setText("Not analyzed: check the values outside their typical range.")
             return
         bike = self._storage.load_bikes()[bike_id]

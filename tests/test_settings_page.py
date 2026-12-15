@@ -49,6 +49,63 @@ def test_shows_the_space_clips_take_and_prunes_old_ones(tmp_path: Path) -> None:
         assert [p.name for p in clips.iterdir()] == ["new.mov"]
 
 
+def test_a_changed_typical_range_is_saved_and_shown_after_a_restart(
+    tmp_path: Path,
+) -> None:  # FR-45, AC-48
+    with Storage(tmp_path / "bikefit.db") as storage:
+        page = SettingsPage(storage, tmp_path)
+        low, high = page.ranges["stem_length_mm"]
+        assert (low.value(), high.value(), high.suffix()) == (60, 150, " mm")
+        high.setValue(320)
+
+        page.save_ranges_button.click()
+
+        assert page.status.text() == (
+            "Typical ranges saved; warnings and guides use them from now on."
+        )
+    with Storage(tmp_path / "bikefit.db") as storage:
+        assert storage.typical_ranges() == {"stem_length_mm": (60.0, 320.0)}
+        page = SettingsPage(storage, tmp_path)
+        assert [box.value() for box in page.ranges["stem_length_mm"]] == [60, 320]
+        assert [box.value() for box in page.ranges["stem_angle_deg"]] == [-17, 35]
+        assert page.ranges["stem_angle_deg"][0].suffix() == "°"
+
+
+def test_a_range_that_ends_below_its_start_is_not_saved(tmp_path: Path) -> None:
+    with Storage(tmp_path / "bikefit.db") as storage:
+        page = SettingsPage(storage, tmp_path)
+        page.ranges["crank_length_mm"][0].setValue(180)
+        page.ranges["crank_length_mm"][1].setValue(175)
+        page.ranges["stem_length_mm"][1].setValue(320)
+
+        page.save_ranges_button.click()
+
+        assert page.status.text() == (
+            "Ranges not saved: Crank length must start below where it ends."
+        )
+        assert storage.typical_ranges() == {}
+
+
+def test_restoring_the_default_ranges_asks_first(tmp_path: Path) -> None:  # FR-45
+    with Storage(tmp_path / "bikefit.db") as storage:
+        storage.set_typical_ranges({"stem_length_mm": (60, 320)})
+        asked = Asked(answer=False)
+        page = SettingsPage(storage, tmp_path, confirm=asked)
+
+        page.restore_ranges_button.click()
+
+        assert asked.questions == ["Restore every typical range to its default?"]
+        assert storage.typical_ranges() == {"stem_length_mm": (60, 320)}
+        assert page.ranges["stem_length_mm"][1].value() == 320
+        asked.answer = True
+
+        page.restore_ranges_button.click()
+
+        assert storage.typical_ranges() == {}
+        assert page.ranges["stem_length_mm"][1].value() == 150
+        assert page.status.text() == "Typical ranges restored to their defaults."
+
+
 def test_nothing_is_deleted_unless_confirmed(tmp_path: Path) -> None:
     clips = tmp_path / "clips"
     with Storage(tmp_path / "bikefit.db") as storage:

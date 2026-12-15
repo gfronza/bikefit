@@ -291,6 +291,37 @@ def test_a_setup_value_outside_its_range_is_kept_only_when_confirmed(
     assert len(storage.load_tests(bike_id)) == 2
 
 
+def test_a_range_changed_in_settings_decides_the_warning_and_the_guide(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # AC-48 amendment
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    storage.set_typical_ranges({"stem_length_mm": (60, 320)})  # saved in Settings meanwhile
+    help_button = page.findChild(QToolButton, "help:stem_length_mm")
+    assert help_button is not None
+    help_button.click()
+    (guide,) = [w for w in QApplication.topLevelWidgets() if isinstance(w, GuideDialog)]
+    assert guide.facts.text() == "Unit: mm. Typical range: 60 to 320 mm."
+    guide.close()
+    page.test_power_w.setValue(180)
+    page.measurements["stem_length_mm"].setText("300")
+    imported_and_calibrated(page)
+    storage.set_typical_ranges({})  # restored in Settings
+
+    fakes.answer = False
+    page.analyze_button.click()
+
+    assert fakes.asked == [
+        "Stem length 300 mm is outside the typical 60 to 150 mm.\n\nKeep these values?"
+    ]
+    storage.set_typical_ranges({"stem_length_mm": (60, 320)})
+    page.analyze_button.click()
+    wait_idle(page)
+    assert len(fakes.asked) == 1
+    ((_, test),) = storage.load_tests(bike_id).items()
+    assert test.setup.stem_length_mm == 300
+
+
 def test_the_test_power_is_checked_against_its_range(
     storage: Storage, data_dir: Path, fakes: Fakes
 ) -> None:

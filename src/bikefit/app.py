@@ -60,10 +60,13 @@ class ProfilePage(QWidget):
         self.save_button = QPushButton("Save profile")
         self.status = QLabel()
         form = QFormLayout(self)
-        form.addRow("Height", with_help(self.height_mm, "height_mm"))
-        form.addRow("Inseam", with_help(self.inseam_mm, "inseam_mm"))
+        form.addRow("Height", with_help(self.height_mm, "height_mm", storage.typical_ranges))
+        form.addRow("Inseam", with_help(self.inseam_mm, "inseam_mm", storage.typical_ranges))
         form.addRow("Target cadence", self.target_cadence_rpm)
-        form.addRow("Standard test power", with_help(self.test_power_w, "test_power_w"))
+        form.addRow(
+            "Standard test power",
+            with_help(self.test_power_w, "test_power_w", storage.typical_ranges),
+        )
         form.addRow("Discipline", self.discipline)
         form.addRow("Flexibility notes", self.flexibility_notes)
         form.addRow("Injury notes", self.injury_notes)
@@ -84,7 +87,8 @@ class ProfilePage(QWidget):
                 injury_notes=self.injury_notes.toPlainText(),
             )
             saved = self._storage.load_profile()
-            if not confirm_typical(self, _guided(profile), self._confirm, _guided(saved)):
+            ranges = self._storage.typical_ranges()
+            if not confirm_typical(self, _guided(profile), self._confirm, ranges, _guided(saved)):
                 self.status.setText("Not saved: check the values outside their typical range.")
                 return
             self._storage.save_profile(profile)

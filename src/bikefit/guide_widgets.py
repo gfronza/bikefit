@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from bikefit.guides import CAMERA_SETUP, GUIDES, Guide
+from bikefit.guides import CAMERA_SETUP, GUIDES, Guide, Ranges, guide
 
 type Confirm = Callable[[QWidget, str], bool]
 
@@ -77,14 +77,14 @@ def show_camera_setup(parent: QWidget) -> None:
     CameraSetupGuide(parent).exec()
 
 
-def with_help(field: QWidget, name: str) -> QWidget:
-    """The field with a help control beside it that opens GUIDES[name]."""
-    guide = GUIDES[name]
+def with_help(field: QWidget, name: str, ranges: Callable[[], Ranges]) -> QWidget:
+    """The field with a help control beside it that opens its guide, with the typical range
+    `ranges` gives when it's opened."""
     button = QToolButton()
     button.setText("?")
     button.setObjectName(f"help:{name}")
-    button.setToolTip(f"How to measure {guide.title.lower()}")
-    button.clicked.connect(lambda: GuideDialog(guide, field).show())
+    button.setToolTip(f"How to measure {GUIDES[name].title.lower()}")
+    button.clicked.connect(lambda: GuideDialog(guide(name, ranges()), field).show())
     row = QWidget()
     layout = QHBoxLayout(row)
     layout.setContentsMargins(0, 0, 0, 0)
@@ -97,6 +97,7 @@ def confirm_typical(
     parent: QWidget,
     values: Mapping[str, float | None],
     confirm: Confirm,
+    ranges: Ranges,
     kept: Mapping[str, float | None] | None = None,
 ) -> bool:
     """False when the rider declines to keep a value outside its typical range.
@@ -109,7 +110,7 @@ def confirm_typical(
         for name, value in values.items()
         if value is not None
         and value != kept.get(name)
-        and (warning := GUIDES[name].warning(value)) is not None
+        and (warning := guide(name, ranges).warning(value)) is not None
     ]
     if not warnings:
         return True

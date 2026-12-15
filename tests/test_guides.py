@@ -11,6 +11,7 @@ from bikefit.app import ProfilePage
 from bikefit.calibration import Point
 from bikefit.guide_widgets import CameraSetupGuide, GuideDialog
 from bikefit.guides import CAMERA_SETUP, GUIDES, ILLUSTRATIONS, click_example
+from bikefit.guides import guide as with_changes
 from bikefit.storage import Storage
 
 pytestmark = pytest.mark.usefixtures("qapp")
@@ -64,6 +65,16 @@ def test_a_value_outside_its_typical_range_is_flagged(
     name: str, value: float, warning: str | None
 ) -> None:  # FR-45
     assert GUIDES[name].warning(value) == warning
+
+
+def test_a_changed_range_replaces_the_default() -> None:  # FR-45
+    changed = {"stem_length_mm": (60.0, 320.0)}
+
+    assert with_changes("stem_length_mm", changed).warning(300) is None
+    assert with_changes("stem_length_mm", changed).warning(330) == (
+        "Stem length 330 mm is outside the typical 60 to 320 mm"
+    )
+    assert with_changes("crank_length_mm", changed) == GUIDES["crank_length_mm"]
 
 
 def help_buttons(page: QWidget) -> dict[str, QToolButton]:
