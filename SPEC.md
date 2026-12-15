@@ -139,6 +139,9 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
     until the test is re-analyzed (FR-38). Explanations, re-analyses and the next test's
     prefill (FR-6) use the corrected values. Reason: on the rider's first real tests, notes
     carried forward unchanged, so the record didn't say what had changed.
+    - Amended 2026-12-15: recommendations regenerated after a correction (FR-34) also use the
+      corrected values, while the report's setup section keeps the old ones until a
+      re-analysis. A test whose clip is deleted keeps them for good.
 - **FR-6:** The system shall prefill the manual setup fields of a new test from the most recent
   test of the same bike.
 
