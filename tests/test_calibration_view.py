@@ -90,7 +90,8 @@ def test_enter_does_nothing_until_all_six_are_set(view: CalibrationView) -> None
 
 
 def test_extra_clicks_and_clicks_on_the_prompt_bar_are_ignored(view: CalibrationView) -> None:
-    click(view, QPoint(100, 190))  # prompt bar, below the 180 px tall image
+    click(view, QPoint(100, 190))  # below the 180 px tall image, beside the magnifier
+    click(view, QPoint(100, view.height() - 10))  # prompt bar
     for at in [*CLICKS, QPoint(5, 5)]:
         click(view, at)
     QTest.keyClick(view, Qt.Key.Key_Return)
@@ -170,22 +171,46 @@ def test_magnifies_the_frame_pixel_under_the_pointer_four_times() -> None:  # AC
     assert magnified(view, 102, 105) == (0, 0, 0)
 
 
-def test_the_magnifier_is_empty_until_the_pointer_is_on_the_frame(view: CalibrationView) -> None:
+def test_the_magnifier_keeps_the_last_frame_point_when_the_pointer_leaves_the_frame() -> None:
+    frame = np.zeros((360, 640, 3), np.uint8)
+    frame[120, 200] = (0, 0, 255)
+    view = CalibrationView(frame, max_size=(320, 400))
+    view.show()
     QTest.mouseMove(view, view.example_area.center().toPoint())
+    assert magnified(view, 102, 102) == (128, 128, 128)  # Qt's dark grey: nothing yet
 
-    assert magnified(view, 102, 102) == (128, 128, 128)  # Qt's dark grey
+    QTest.mouseMove(view, QPoint(100, 60))
+    QTest.mouseMove(view, QPoint(100, 190))  # below the frame, maps to frame row 380 of 360
+    QTest.mouseMove(view, view.magnifier_area.center().toPoint())
+
+    assert magnified(view, 102, 102) == (255, 0, 0)
+
+
+def test_the_magnifier_lines_up_with_the_frame_at_its_corner() -> None:
+    frame = np.zeros((360, 640, 3), np.uint8)
+    frame[0, 0] = (0, 0, 255)
+    view = CalibrationView(frame, max_size=(320, 400))
+    view.show()
+
+    QTest.mouseMove(view, QPoint(2, 2))  # frame point (4, 4)
+
+    # Frame pixel (0, 0) sits 4 pixels up-left of the centre: magnifier columns 84-87.
+    assert magnified(view, 85, 85) == (255, 0, 0)
+    assert magnified(view, 82, 85) == (128, 128, 128)  # past the frame's edge
+    assert magnified(view, 89, 85) == (0, 0, 0)
 
 
 def test_arrow_keys_move_the_last_click_one_frame_pixel(view: CalibrationView) -> None:  # AC-7
     for at in CLICKS:
         click(view, at)
-    for key in (Qt.Key.Key_Right, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Left):
+    keys = (Qt.Key.Key_Right, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Down)
+    for key in (*keys, Qt.Key.Key_Left):
         QTest.keyClick(view, key)
     QTest.keyClick(view, Qt.Key.Key_Return)
 
     points = view.points()
     assert points is not None
-    assert points[Point.BAR] == (521.0, 99.0)
+    assert points[Point.BAR] == (521.0, 101.0)
     assert points[Point.SADDLE_NOSE] == (300.0, 76.0)
 
 
