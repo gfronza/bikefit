@@ -133,6 +133,12 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
     - saddle model
     - test power (W): the ERG target the trainer held during capture
     - free-text notes
+  - Amended 2026-12-15: the user shall be able to correct a saved test's manual fields without
+    saving a new test. Values outside their typical range are confirmed as for a new test
+    (FR-45). The test's stored report and recommendations keep the values they were made from
+    until the test is re-analyzed (FR-38). Explanations, re-analyses and the next test's
+    prefill (FR-6) use the corrected values. Reason: on the rider's first real tests, notes
+    carried forward unchanged, so the record didn't say what had changed.
 - **FR-6:** The system shall prefill the manual setup fields of a new test from the most recent
   test of the same bike.
 
@@ -484,6 +490,9 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   When the user edits a field and confirms, then the edited value is saved.
 - **AC-6:** Given a previous test with stem length 100 mm, when a new test of the same bike is
   started, then the stem length field is prefilled with 100 mm.
+  - Amended 2026-12-15: given a saved test with stem length 100 mm and notes "a", when its setup
+    is corrected to 90 mm and "b", then the test has 90 mm and "b", no test is added, its report
+    is unchanged, and a new test of that bike is prefilled with 90 mm.
 
 ### Calibration and bike measurements
 - **AC-7:** Given axle clicks 1000 px apart and a wheelbase of 1000 mm, when calibration
