@@ -348,6 +348,8 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   Claude outputs in a local SQLite database.
 - **FR-37:** The system shall store each test's clip by default. The user shall be able to delete
   clips per test, or delete all clips older than a chosen age, and keep the test records.
+  - Amended 2026-12-15: the user shall also be able to show a test's stored clip in Finder,
+    since stored clips have generated names the rider can't match to a test.
 - **FR-38:** The system shall re-analyze a test from its stored clip on request. It shall store
   the result as a new analysis version and keep earlier versions.
 - **FR-39:** The system shall record, with each analysis, the tracker name, the pose-model version
@@ -580,6 +582,8 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
 ### Persistence and settings
 - **AC-35:** Given a test whose clip is deleted, then the test and its report stay viewable and
   re-analysis is disabled. Pruning clips older than 30 days removes only those clips.
+  - Amended 2026-12-15: given a test with a stored clip, then Finder can be asked to show that
+    clip's file; given a test whose clip is deleted, it can't.
 - **AC-36:** Given a test with a stored clip, when it is re-analyzed, then a second analysis
   version exists alongside the first. Each records tracker name, model version and settings.
 - **AC-37:** Given an API key entered in Settings, then it exists in the Keychain, and a search of
