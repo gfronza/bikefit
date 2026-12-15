@@ -56,6 +56,16 @@ def test_asks_for_each_point_by_name(view: CalibrationView) -> None:
     assert "1 of 6" in view.prompt()
     click(view, CLICKS[0])
     assert view.prompt().startswith("Click the front axle: 2 of 6")
+    for at in CLICKS[1:3]:
+        click(view, at)
+    assert view.prompt().startswith(
+        "Click the saddle top (where the seat tube's line meets the top of the saddle): 4 of 6"
+    )
+    for at in CLICKS[3:5]:
+        click(view, at)
+    assert view.prompt().startswith(
+        "Click the bar contact point (top of the hood, where your palm rests): 6 of 6"
+    )
 
 
 def test_backspace_undoes_the_last_click(view: CalibrationView) -> None:

@@ -24,7 +24,12 @@ type PointClicker = Callable[[MatLike], dict[Point, Pixel] | None]
 
 PROMPT_HEIGHT = 36
 EXAMPLE = QSizeF(200, 150)  # beside the frame; the frame's default width leaves room for it
-HINTS = {Point.REAR_AXLE: " (the trainer's axle on a direct-drive trainer)"}
+HINTS = {
+    Point.REAR_AXLE: " (the trainer's axle on a direct-drive trainer)",
+    # Where the tape check measures to, so click and tape heights compare (NFR-4).
+    Point.SADDLE_TOP: " (where the seat tube's line meets the top of the saddle)",
+    Point.BAR: " (top of the hood, where your palm rests)",
+}
 MARKER = QColor(255, 40, 200)  # magenta: rare on bikes and rooms
 
 
