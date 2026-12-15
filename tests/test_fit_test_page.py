@@ -886,7 +886,7 @@ def test_a_saved_tests_setup_is_corrected_without_a_new_test(
     assert storage.latest_analysis(test_id).report_html == report
     assert len(storage.analyses(test_id)) == 1
     assert page.status.text() == (
-        "Setup corrected. Its report keeps the old values until the test is re-analyzed."
+        "Setup corrected. The report shows the old setup until the test is re-analyzed."
     )
     assert page.tests.currentItem().text() == "2026-12-14 09:30 · IMG_0001.MOV · 175 W"
     assert page.setup_fields.measurements["stem_length_mm"].text() == "90"  # FR-6 prefill
@@ -910,6 +910,51 @@ def test_a_correction_keeps_what_the_rider_typed_for_the_next_test(
     assert page.setup_fields.measurements["stem_length_mm"].text() == "110"
     assert page.setup_fields.notes.toPlainText() == "a"
     assert page.setup_fields.test_power_w.value() == 200
+
+
+def test_a_correction_reaches_the_form_the_test_was_saved_from(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # AC-6 amendment
+    bike_id = storage.add_bike(TERRAVOX)  # no profile, so no power is prefilled
+    page = page_for(storage, data_dir, fakes)
+    page.setup_fields.test_power_w.setValue(200)
+    page.setup_fields.measurements["crank_length_mm"].setText(" 172,5")  # as the rider types
+    page.setup_fields.notes.setPlainText("a")
+    imported_and_calibrated(page)
+    page.analyze_button.click()
+    wait_idle(page)
+    dialog = correcting(page, 0)
+
+    dialog.fields.notes.setPlainText("b")
+    dialog.fields.test_power_w.setValue(210)
+    save_correction(dialog)
+
+    assert page.setup_fields.notes.toPlainText() == "b"
+    assert page.setup_fields.measurements["crank_length_mm"].text() == "172.5"
+    assert page.setup_fields.test_power_w.value() == 210
+    imported_and_calibrated(page)
+    fakes.now += timedelta(minutes=20)
+    page.analyze_button.click()
+    wait_idle(page)
+    latest = storage.load_tests(bike_id)[max(storage.load_tests(bike_id))].setup
+    assert (latest.notes, latest.test_power_w, latest.crank_length_mm) == ("b", 210, 172.5)
+
+
+def test_correcting_a_test_without_its_clip_says_the_report_stays_as_made(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(TERRAVOX)
+    test_id = saved_test(storage, data_dir, fakes, stem="100", notes="a")
+    delete_clip(storage, data_dir / "clips", test_id)
+    page = page_for(storage, data_dir, fakes)
+    dialog = correcting(page, 0)
+
+    dialog.fields.notes.setPlainText("b")
+    save_correction(dialog)
+
+    assert page.status.text() == (
+        "Setup corrected. The report keeps the old setup, since the clip is deleted."
+    )
 
 
 def test_correcting_an_older_test_leaves_the_next_tests_prefill(

@@ -631,13 +631,19 @@ class FitTestPage(QWidget):
 
     def _setup_corrected(self, bike_id: int, test_id: int, before: Setup, after: Setup) -> None:
         # The new-test form shows the latest test's setup (FR-6); keep anything typed over it.
-        if test_id == max(self._storage.load_tests(bike_id)):
-            if self.setup_fields.shows(before):
-                self.setup_fields.show(after)
-            self._update_prefill(bike_id)
+        tests = self._storage.load_tests(bike_id)
+        fields = self.setup_fields
+        if test_id == max(tests):
+            if fields.test_power_w.value() == before.test_power_w:
+                fields.test_power_w.setValue(after.test_power_w)
+                self._prefilled_power = after.test_power_w
+            if fields.shows(before):
+                fields.show(after)
         self._list_tests(select=test_id)
         self.status.setText(
-            "Setup corrected. Its report keeps the old values until the test is re-analyzed."
+            "Setup corrected. The report shows the old setup until the test is re-analyzed."
+            if tests[test_id].clip_file is not None
+            else "Setup corrected. The report keeps the old setup, since the clip is deleted."
         )
 
     def show_clip(self) -> None:

@@ -60,37 +60,38 @@ class SetupFields:
         form.addRow("Notes", self.notes)
 
     def setup(self) -> Setup:
-        values = {
-            name: parse_number(box.text(), MEASUREMENTS[name].split(" (")[0])
-            for name, box in self.measurements.items()
-        }
         return Setup(
             test_power_w=self.test_power_w.value(),
             saddle_model=self.saddle_model.text().strip(),
             notes=self.notes.toPlainText(),
-            **values,
+            **self._measured(),
         )
 
     def show(self, setup: Setup | None) -> None:
         """Every field but test power, which a new test fills in from elsewhere (FR-13.a)."""
         for name, box in self.measurements.items():
-            box.setText(_text(None if setup is None else getattr(setup, name)))
+            value = None if setup is None else getattr(setup, name)
+            box.setText("" if value is None else f"{value:g}")
         self.saddle_model.setText("" if setup is None else setup.saddle_model)
         self.notes.setPlainText("" if setup is None else setup.notes)
 
     def shows(self, setup: Setup) -> bool:
-        """Whether every field but test power still holds what `show(setup)` put there."""
+        """Whether every field but test power reads as `setup`'s value, however it was typed."""
+        try:
+            measured = self._measured()
+        except BikefitError:
+            return False
         return (
-            all(
-                box.text() == _text(getattr(setup, name)) for name, box in self.measurements.items()
-            )
-            and self.saddle_model.text() == setup.saddle_model
+            all(getattr(setup, name) == value for name, value in measured.items())
+            and self.saddle_model.text().strip() == setup.saddle_model
             and self.notes.toPlainText() == setup.notes
         )
 
-
-def _text(value: float | None) -> str:
-    return "" if value is None else f"{value:g}"
+    def _measured(self) -> dict[str, float | None]:
+        return {
+            name: parse_number(box.text(), MEASUREMENTS[name].split(" (")[0])
+            for name, box in self.measurements.items()
+        }
 
 
 class SetupCorrection(QDialog):
