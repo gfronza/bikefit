@@ -138,7 +138,7 @@ class LiveTracking:
 
 def draw(image: MatLike, pose: Pose | None, angles: RollingAngles) -> None:
     """The filmed-side skeleton and the rolling angles, drawn in place."""
-    scale = image.shape[0] / 1080
+    scale = image.shape[1] / 1920  # by width, so 16:9 and 4:3 frames look alike
     if pose is not None:
         for a, b in BONES:
             if pose[a].confident and pose[b].confident:

@@ -1,4 +1,4 @@
-"""The iPhone's Continuity Camera through AVFoundation (OQ-4): 1080p at 60 fps, effects off.
+"""The iPhone's Continuity Camera through AVFoundation (OQ-4): 4:3 at 60 fps, effects off.
 
 OpenCV can't select this feed at 60 fps, so this small helper talks to AVFoundation through
 PyObjC. Frames arrive on a capture queue thread, not the UI thread.
@@ -21,7 +21,8 @@ from cv2.typing import MatLike
 from bikefit.errors import CameraError
 from bikefit.recorder import ClipWriter, RecordingDone, TimedRecording
 
-WIDTH, HEIGHT = 1920, 1080
+# 4:3 fits the whole bike and rider from closer than 16:9; 1x is the widest view apps get.
+WIDTH, HEIGHT = 1920, 1440
 FPS = 60
 # Some sessions come up at 30 fps for their whole life (OQ-4 spike); a restart fixes it.
 RATE_CHECK_S = 2.0
@@ -43,7 +44,7 @@ class _Delegate(AVF.NSObject):  # type: ignore[misc]  # PyObjC classes are untyp
 
 
 class ContinuityCamera:
-    """The first Continuity Camera found, at 1920x1080 and 60 fps, with its video effects off."""
+    """The first Continuity Camera found, at 1920x1440 and 60 fps, with its video effects off."""
 
     def __init__(self, on_frame: FrameHandler) -> None:
         self._on_frame = on_frame

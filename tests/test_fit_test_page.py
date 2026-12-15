@@ -1385,7 +1385,7 @@ def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
     view.action.click()
     wait_for(lambda: bool(fakes.clicked_frames))
     (still,) = fakes.clicked_frames
-    assert still.shape == (1080, 1920, 3)
+    assert still.shape == (1440, 1920, 3)
     # The camera's own frame: blue all over, no skeleton or angles drawn on it.
     assert (still[:, :, 1:] == 0).all() and (still[1:, :, 0] == 255).all()
     assert view.step.text() == (

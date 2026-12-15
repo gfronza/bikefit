@@ -105,7 +105,7 @@ class GatedTracker:
 
 
 def frame(marker: int) -> MatLike:
-    image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    image = np.zeros((1440, 1920, 3), dtype=np.uint8)  # the iPhone feed's 4:3 format
     image[0, 0, 0] = marker
     return image
 
