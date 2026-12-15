@@ -226,6 +226,14 @@ def a_test(bike_id: int, setup: Setup = SETUP, clip_file: str | None = "abc.mov"
     )
 
 
+def test_correcting_a_missing_tests_setup_fails(tmp_path: Path) -> None:
+    with (
+        Storage(tmp_path / "bikefit.db") as storage,
+        pytest.raises(StorageError, match="there's no test 7"),
+    ):
+        storage.correct_setup(7, SETUP)
+
+
 def test_a_test_and_its_analysis_survive_reopening_the_database(tmp_path: Path) -> None:
     path = tmp_path / "bikefit.db"
     with Storage(path) as storage:

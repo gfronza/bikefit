@@ -18,10 +18,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QPlainTextEdit,
     QProgressBar,
     QPushButton,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -60,6 +58,7 @@ from bikefit.mediapipe_tracker import MediaPipeTracker
 from bikefit.presets import Preset, load_preset
 from bikefit.recommendations import Recommendations
 from bikefit.report import complete_report
+from bikefit.setup_fields import SetupCorrection, SetupFields, guided
 from bikefit.setup_snapshot import Setup
 from bikefit.storage import Storage
 from bikefit.trends import render_trends
@@ -68,23 +67,6 @@ from bikefit.video import Clip, frame_at, read_clip
 type ClipChooser = Callable[[QWidget], Path | None]
 
 RECORDINGS = "recordings"  # guided captures, until their test keeps a copy
-
-# The manual setup fields typed as measurements (FR-5), with their labels.
-MEASUREMENTS = {
-    "stem_length_mm": "stem length (mm)",
-    "stem_angle_deg": "stem angle (°)",
-    "spacer_stack_mm": "spacer stack (mm)",
-    "crank_length_mm": "crank length (mm)",
-}
-
-
-def _guided(setup: Setup | None) -> dict[str, float | None]:
-    """The setup's guided measurements; a test power of 0 means not set."""
-    if setup is None:
-        return {}
-    typed: dict[str, float | None] = {name: getattr(setup, name) for name in MEASUREMENTS}
-    typed["test_power_w"] = setup.test_power_w or None
-    return typed
 
 
 def choose_clip(parent: QWidget) -> Path | None:
@@ -150,13 +132,7 @@ class FitTestPage(QWidget):
         self.bike = QComboBox()
         self.import_button = QPushButton("Import clip…")
         self.clip_label = QLabel("No clip imported.")
-        self.test_power_w = QSpinBox()
-        self.test_power_w.setRange(0, 2000)
-        self.test_power_w.setSuffix(" W")
-        self.test_power_w.setSpecialValueText("not set")
-        self.measurements = {name: QLineEdit() for name in MEASUREMENTS}
-        self.saddle_model = QLineEdit()
-        self.notes = QPlainTextEdit()
+        self.setup_fields = SetupFields(storage.typical_ranges)
         self.wheelbase_mm = QLineEdit()
         self.frame_s = QDoubleSpinBox()
         self.frame_s.setSuffix(" s")
@@ -181,6 +157,7 @@ class FitTestPage(QWidget):
         self.explain_button = QPushButton("Explain differences")
         self.explain_button.setToolTip("Select two tests (⌘-click) to compare.")
         self.tests.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+        self.correct_setup_button = QPushButton("Correct setup…")
         self.show_clip_button = QPushButton("Show clip in Finder")
         self.delete_clip_button = QPushButton("Delete clip")
         self.new_frame = QComboBox()
@@ -196,14 +173,10 @@ class FitTestPage(QWidget):
             cameras.addWidget(button)
         form.addRow(cameras)
         form.addRow(self.import_button, self.clip_label)
-        ranges = storage.typical_ranges
-        form.addRow("Test power", with_help(self.test_power_w, "test_power_w", ranges))
-        for name, box in self.measurements.items():
-            label = MEASUREMENTS[name]
-            form.addRow(f"{label[0].upper()}{label[1:]}", with_help(box, name, ranges))
-        form.addRow("Saddle model", self.saddle_model)
-        form.addRow("Notes", self.notes)
-        form.addRow("Wheelbase (mm)", with_help(self.wheelbase_mm, "wheelbase_mm", ranges))
+        self.setup_fields.add_rows(form)
+        form.addRow(
+            "Wheelbase (mm)", with_help(self.wheelbase_mm, "wheelbase_mm", storage.typical_ranges)
+        )
         form.addRow("Calibration frame at", self.frame_s)
         form.addRow(self.calibrate_button, self.calibration_label)
         form.addRow(self.analyze_button, self.progress)
@@ -217,6 +190,7 @@ class FitTestPage(QWidget):
         history.addWidget(self.reanalyze_button)
         history.addWidget(self.regenerate_button)
         history.addWidget(self.explain_button)
+        history.addWidget(self.correct_setup_button)
         history.addWidget(self.show_clip_button)
         history.addWidget(self.delete_clip_button)
         history.addWidget(self.new_frame)
@@ -238,6 +212,7 @@ class FitTestPage(QWidget):
         self.regenerate_button.clicked.connect(self.regenerate)
         self.explain_button.clicked.connect(self.explain_differences)
         self.tests.itemSelectionChanged.connect(self._update_buttons)
+        self.correct_setup_button.clicked.connect(self.correct_setup)
         self.show_clip_button.clicked.connect(self.show_clip)
         self.delete_clip_button.clicked.connect(self.delete_clip)
         self.fit_frame_button.clicked.connect(self.fit_new_frame)
@@ -316,13 +291,13 @@ class FitTestPage(QWidget):
         clip, calibration, bike_id = self._clip, self._calibration, self.bike.currentData()
         assert clip is not None and calibration is not None and bike_id is not None
         try:
-            setup = self._setup()
+            setup = self.setup_fields.setup()
         except BikefitError as err:
             self.status.setText(f"Not analyzed: {err}.")
             return
         last = self._storage.last_setup(bike_id)
         ranges = self._storage.typical_ranges()
-        if not confirm_typical(self, _guided(setup), self._confirm, ranges, _guided(last)):
+        if not confirm_typical(self, guided(setup), self._confirm, ranges, guided(last)):
             self.status.setText("Not analyzed: check the values outside their typical range.")
             return
         bike = self._storage.load_bikes()[bike_id]
@@ -560,7 +535,7 @@ class FitTestPage(QWidget):
             return
         if not self._storage.load_tests(bike_id):
             self._setup_guide(self)  # AC-47: before a bike's first test
-        self.test_power_w.setValue(profile.test_power_w)  # FR-13.a
+        self.setup_fields.test_power_w.setValue(profile.test_power_w)  # FR-13.a
         recordings = self._data_dir / RECORDINGS
         recordings.mkdir(parents=True, exist_ok=True)
         view = GuidedTest(
@@ -632,6 +607,39 @@ class FitTestPage(QWidget):
             f"test-{test_id}.html", complete_report(record.report_html, record.recommendations)
         )
 
+    def correct_setup(self) -> None:
+        """FR-5 amendment: fix a saved test's manual fields; its report stays as made."""
+        item = self._selected_test()
+        bike_id = self.bike.currentData()
+        assert item is not None and bike_id is not None, "the button needs a test"
+        test_id = item.data(Qt.ItemDataRole.UserRole)
+        before = self._storage.load_tests(bike_id)[test_id].setup
+
+        def save(setup: Setup) -> str | None:
+            ranges = self._storage.typical_ranges()
+            if not confirm_typical(dialog, guided(setup), self._confirm, ranges, guided(before)):
+                return "Not saved: check the values outside their typical range."
+            try:
+                self._storage.correct_setup(test_id, setup)
+            except StorageError as err:
+                return f"Not saved: {err}."
+            self._setup_corrected(bike_id, test_id, before, setup)
+            return None
+
+        dialog = SetupCorrection(self, item.text(), before, self._storage.typical_ranges, save)
+        dialog.show()
+
+    def _setup_corrected(self, bike_id: int, test_id: int, before: Setup, after: Setup) -> None:
+        # The new-test form shows the latest test's setup (FR-6); keep anything typed over it.
+        if test_id == max(self._storage.load_tests(bike_id)):
+            if self.setup_fields.shows(before):
+                self.setup_fields.show(after)
+            self._update_prefill(bike_id)
+        self._list_tests(select=test_id)
+        self.status.setText(
+            "Setup corrected. Its report keeps the old values until the test is re-analyzed."
+        )
+
     def show_clip(self) -> None:
         item = self._selected_test()
         bike_id = self.bike.currentData()
@@ -685,33 +693,16 @@ class FitTestPage(QWidget):
         path.write_text(html, encoding="utf-8")
         self._open_url(QUrl.fromLocalFile(str(path)))
 
-    def _setup(self) -> Setup:
-        values = {
-            name: parse_number(box.text(), MEASUREMENTS[name].split(" (")[0])
-            for name, box in self.measurements.items()
-        }
-        return Setup(
-            test_power_w=self.test_power_w.value(),
-            saddle_model=self.saddle_model.text().strip(),
-            notes=self.notes.toPlainText(),
-            **values,
-        )
-
-    def _show_setup(self, setup: Setup | None) -> None:
-        for name, box in self.measurements.items():
-            value = None if setup is None else getattr(setup, name)
-            box.setText("" if value is None else f"{value:g}")
-        self.saddle_model.setText("" if setup is None else setup.saddle_model)
-        self.notes.setPlainText("" if setup is None else setup.notes)
-
     def _bike_changed(self) -> None:
         bike_id = self.bike.currentData()
         # The calibration's scale came from the previous bike's wheelbase.
         self._drop_calibration()
-        self._show_setup(None if bike_id is None else self._storage.last_setup(bike_id))  # FR-6
+        self.setup_fields.show(
+            None if bike_id is None else self._storage.last_setup(bike_id)
+        )  # FR-6
         self._prefilled_wheelbase, self._prefilled_power = self._prefill_for(bike_id)
         self.wheelbase_mm.setText(self._prefilled_wheelbase)
-        self.test_power_w.setValue(self._prefilled_power)
+        self.setup_fields.test_power_w.setValue(self._prefilled_power)
         self._list_frames()
         self._list_tests()
 
@@ -742,8 +733,8 @@ class FitTestPage(QWidget):
         wheelbase, power = self._prefill_for(bike_id)
         if self.wheelbase_mm.text() == self._prefilled_wheelbase:
             self.wheelbase_mm.setText(wheelbase)
-        if self.test_power_w.value() == self._prefilled_power:
-            self.test_power_w.setValue(power)
+        if self.setup_fields.test_power_w.value() == self._prefilled_power:
+            self.setup_fields.test_power_w.setValue(power)
         self._prefilled_wheelbase, self._prefilled_power = wheelbase, power
 
     def _wheelbase_changed(self, text: str) -> None:
@@ -852,6 +843,7 @@ class FitTestPage(QWidget):
         item = self._selected_test()
         has_clip = item is not None and bool(item.data(_HAS_CLIP_ROLE))
         self.reanalyze_button.setEnabled(idle and has_clip)  # AC-35: not without the clip
+        self.correct_setup_button.setEnabled(idle and item is not None)
         self.show_clip_button.setEnabled(has_clip)
         self.delete_clip_button.setEnabled(idle and has_clip)
         self.regenerate_button.setEnabled(idle and item is not None)

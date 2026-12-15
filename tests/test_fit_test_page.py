@@ -14,7 +14,7 @@ import httpx2
 import pytest
 from cv2.typing import MatLike
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtWidgets import QApplication, QTabWidget, QToolButton
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QTabWidget, QToolButton
 from test_analysis import FIXTURES, INFO, CirclingAnkleTracker
 from test_claude import unreachable
 from test_clips import stored
@@ -31,7 +31,7 @@ from bikefit.claude import ClaudeCall, save_api_key
 from bikefit.clips import clip_usage_bytes, delete_clip
 from bikefit.errors import StorageError
 from bikefit.fit_test import FitTest
-from bikefit.fit_test_page import MEASUREMENTS, FitTestPage, reveal_in_finder
+from bikefit.fit_test_page import FitTestPage, reveal_in_finder
 from bikefit.guide_widgets import CameraSetupGuide, GuideDialog
 from bikefit.guided import Durations
 from bikefit.guided_view import GuidedTest
@@ -42,6 +42,7 @@ from bikefit.presets import install_presets
 from bikefit.profile import Discipline, Profile
 from bikefit.recommendations import Recommendations
 from bikefit.report import complete_report
+from bikefit.setup_fields import MEASUREMENTS, SetupCorrection
 from bikefit.setup_snapshot import Setup
 from bikefit.storage import Storage
 from bikefit.tracking import Joint, Landmark, Pose, Side, Tracker, TrackerInfo
@@ -146,11 +147,11 @@ def test_a_test_is_analyzed_saved_and_its_report_viewable(
     bike_id = storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)
     assert page.wheelbase_mm.text() == "1067"
-    page.test_power_w.setValue(180)
-    page.measurements["stem_length_mm"].setText("100")
-    page.measurements["stem_angle_deg"].setText("-6")
-    page.saddle_model.setText("Fizik Argo")
-    page.notes.setPlainText("First test.")
+    page.setup_fields.test_power_w.setValue(180)
+    page.setup_fields.measurements["stem_length_mm"].setText("100")
+    page.setup_fields.measurements["stem_angle_deg"].setText("-6")
+    page.setup_fields.saddle_model.setText("Fizik Argo")
+    page.setup_fields.notes.setPlainText("First test.")
 
     imported_and_calibrated(page)
     shown: list[int] = []
@@ -202,32 +203,35 @@ def test_a_new_test_starts_from_the_bikes_last_setup(
     terravox = storage.add_bike(TERRAVOX)
     road = storage.add_bike(Bike("Road", Side.RIGHT, "road-endurance", Geometry()))
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(185)
-    page.measurements["stem_length_mm"].setText("100")
-    page.measurements["stem_angle_deg"].setText("-6")
-    page.measurements["spacer_stack_mm"].setText("15")
-    page.measurements["crank_length_mm"].setText("172,5")
-    page.saddle_model.setText("Fizik Argo")
-    page.notes.setPlainText("Saddle up 2 mm.")
+    page.setup_fields.test_power_w.setValue(185)
+    page.setup_fields.measurements["stem_length_mm"].setText("100")
+    page.setup_fields.measurements["stem_angle_deg"].setText("-6")
+    page.setup_fields.measurements["spacer_stack_mm"].setText("15")
+    page.setup_fields.measurements["crank_length_mm"].setText("172,5")
+    page.setup_fields.saddle_model.setText("Fizik Argo")
+    page.setup_fields.notes.setPlainText("Saddle up 2 mm.")
     imported_and_calibrated(page)
     page.analyze_button.click()
     wait_idle(page)
 
     page.bike.setCurrentIndex(page.bike.findData(road))
-    assert page.measurements["stem_length_mm"].text() == ""
-    assert (page.saddle_model.text(), page.notes.toPlainText()) == ("", "")
+    assert page.setup_fields.measurements["stem_length_mm"].text() == ""
+    assert (page.setup_fields.saddle_model.text(), page.setup_fields.notes.toPlainText()) == (
+        "",
+        "",
+    )
     assert page.tests.count() == 0
     page.bike.setCurrentIndex(page.bike.findData(terravox))
 
-    assert {name: box.text() for name, box in page.measurements.items()} == {
+    assert {name: box.text() for name, box in page.setup_fields.measurements.items()} == {
         "stem_length_mm": "100",
         "stem_angle_deg": "-6",
         "spacer_stack_mm": "15",
         "crank_length_mm": "172.5",
     }
-    assert page.saddle_model.text() == "Fizik Argo"
-    assert page.notes.toPlainText() == "Saddle up 2 mm."
-    assert page.test_power_w.value() == 185
+    assert page.setup_fields.saddle_model.text() == "Fizik Argo"
+    assert page.setup_fields.notes.toPlainText() == "Saddle up 2 mm."
+    assert page.setup_fields.test_power_w.value() == 185
 
 
 def test_a_first_test_takes_its_power_from_the_profile(
@@ -238,7 +242,7 @@ def test_a_first_test_takes_its_power_from_the_profile(
 
     page = page_for(storage, data_dir, fakes)
 
-    assert page.test_power_w.value() == 180
+    assert page.setup_fields.test_power_w.value() == 180
 
 
 def test_an_incomplete_setup_is_refused_before_analyzing(
@@ -251,8 +255,8 @@ def test_an_incomplete_setup_is_refused_before_analyzing(
     page.analyze_button.click()
 
     assert page.status.text() == "Not analyzed: test power is required."
-    page.test_power_w.setValue(180)
-    page.measurements["spacer_stack_mm"].setText("15 mm")
+    page.setup_fields.test_power_w.setValue(180)
+    page.setup_fields.measurements["spacer_stack_mm"].setText("15 mm")
     page.analyze_button.click()
     assert page.status.text() == "Not analyzed: spacer stack must be a number, not '15 mm'."
     assert page.import_button.isEnabled()
@@ -264,12 +268,12 @@ def test_a_setup_value_outside_its_range_is_kept_only_when_confirmed(
 ) -> None:  # AC-48
     bike_id = storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(180)
-    page.measurements["stem_length_mm"].setText("100")
+    page.setup_fields.test_power_w.setValue(180)
+    page.setup_fields.measurements["stem_length_mm"].setText("100")
     imported_and_calibrated(page)
     assert fakes.asked == []  # 100 mm and 1067 mm are typical
 
-    page.measurements["stem_length_mm"].setText("300")
+    page.setup_fields.measurements["stem_length_mm"].setText("300")
     fakes.answer = False
     page.analyze_button.click()
 
@@ -283,7 +287,9 @@ def test_a_setup_value_outside_its_range_is_kept_only_when_confirmed(
     wait_idle(page)
     ((_, test),) = storage.load_tests(bike_id).items()
     assert test.setup.stem_length_mm == 300
-    assert page.measurements["stem_length_mm"].text() == "300"  # the next test starts from it
+    assert (
+        page.setup_fields.measurements["stem_length_mm"].text() == "300"
+    )  # the next test starts from it
     imported_and_calibrated(page)
     page.analyze_button.click()  # and doesn't ask about it again
     wait_idle(page)
@@ -303,8 +309,8 @@ def test_a_range_changed_in_settings_decides_the_warning_and_the_guide(
     (guide,) = [w for w in QApplication.topLevelWidgets() if isinstance(w, GuideDialog)]
     assert guide.facts.text() == "Unit: mm. Typical range: 60 to 320 mm."
     guide.close()
-    page.test_power_w.setValue(180)
-    page.measurements["stem_length_mm"].setText("300")
+    page.setup_fields.test_power_w.setValue(180)
+    page.setup_fields.measurements["stem_length_mm"].setText("300")
     imported_and_calibrated(page)
     storage.set_typical_ranges({})  # restored in Settings
 
@@ -327,7 +333,7 @@ def test_the_test_power_is_checked_against_its_range(
 ) -> None:
     storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(1800)  # 180 W with an extra zero
+    page.setup_fields.test_power_w.setValue(1800)  # 180 W with an extra zero
     imported_and_calibrated(page)
     fakes.answer = False
 
@@ -483,7 +489,7 @@ def test_a_clip_that_cant_be_read_says_why(
 def test_a_failed_analysis_saves_nothing(storage: Storage, data_dir: Path, fakes: Fakes) -> None:
     bike_id = storage.add_bike(Bike("Track", Side.LEFT, "track", Geometry(wheelbase_mm=990)))
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(180)
+    page.setup_fields.test_power_w.setValue(180)
     imported_and_calibrated(page)
 
     page.analyze_button.click()
@@ -500,7 +506,7 @@ def test_a_test_that_cant_be_saved_leaves_no_stored_clip(
 ) -> None:
     storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(180)
+    page.setup_fields.test_power_w.setValue(180)
     imported_and_calibrated(page)
 
     def disk_full(*args: object) -> int:
@@ -535,7 +541,7 @@ def test_the_page_stays_responsive_and_locked_while_analyzing(
     gate = GatedTracker()
     fakes.tracker = gate
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(180)
+    page.setup_fields.test_power_w.setValue(180)
     imported_and_calibrated(page)
     page.tests.setCurrentRow(0)
     assert page.delete_clip_button.isEnabled()
@@ -651,8 +657,8 @@ def test_switching_tabs_keeps_typed_values_and_takes_up_edits_from_other_tabs(
     tabs = window.centralWidget()
     assert isinstance(tabs, QTabWidget)
     page = window.fit_test
-    page.measurements["stem_length_mm"].setText("100")
-    assert (page.wheelbase_mm.text(), page.test_power_w.value()) == ("", 0)
+    page.setup_fields.measurements["stem_length_mm"].setText("100")
+    assert (page.wheelbase_mm.text(), page.setup_fields.test_power_w.value()) == ("", 0)
 
     storage.update_bike(bike_id, TERRAVOX)  # as the Bikes tab would
     storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
@@ -662,14 +668,14 @@ def test_switching_tabs_keeps_typed_values_and_takes_up_edits_from_other_tabs(
 
     assert page.bike.currentText() == "Terravox Evo"
     assert [page.bike.itemText(i) for i in range(page.bike.count())] == ["Terravox Evo", "Road"]
-    assert page.measurements["stem_length_mm"].text() == "100"
-    assert (page.wheelbase_mm.text(), page.test_power_w.value()) == ("1067", 180)
+    assert page.setup_fields.measurements["stem_length_mm"].text() == "100"
+    assert (page.wheelbase_mm.text(), page.setup_fields.test_power_w.value()) == ("1067", 180)
 
     page.wheelbase_mm.setText("1070")
-    page.test_power_w.setValue(200)
+    page.setup_fields.test_power_w.setValue(200)
     tabs.setCurrentWidget(window.profile)
     tabs.setCurrentWidget(page)
-    assert (page.wheelbase_mm.text(), page.test_power_w.value()) == ("1070", 200)
+    assert (page.wheelbase_mm.text(), page.setup_fields.test_power_w.value()) == ("1070", 200)
 
 
 def test_the_saved_report_flags_power_and_cadence_off_the_profile(
@@ -678,7 +684,7 @@ def test_the_saved_report_flags_power_and_cadence_off_the_profile(
     storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
     bike_id = storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(200)
+    page.setup_fields.test_power_w.setValue(200)
     imported_and_calibrated(page)
 
     page.analyze_button.click()
@@ -695,21 +701,21 @@ def test_a_second_test_is_compared_with_the_first(
 ) -> None:  # FR-26
     bike_id = storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(180)
-    page.measurements["stem_length_mm"].setText("100")
+    page.setup_fields.test_power_w.setValue(180)
+    page.setup_fields.measurements["stem_length_mm"].setText("100")
     imported_and_calibrated(page)
     page.analyze_button.click()
     wait_idle(page)
 
-    page.measurements["stem_length_mm"].setText("90")
-    page.measurements["spacer_stack_mm"].setText("10")
+    page.setup_fields.measurements["stem_length_mm"].setText("90")
+    page.setup_fields.measurements["spacer_stack_mm"].setText("10")
     x, y = CLICKS[Point.SADDLE_TOP]
     fakes.clicks = {**CLICKS, Point.SADDLE_TOP: (x + 1, y)}  # 13 mm farther from the BB
     page.calibrate_button.click()
     page.analyze_button.click()
     wait_idle(page)
 
-    page.measurements["spacer_stack_mm"].setText("5")
+    page.setup_fields.measurements["spacer_stack_mm"].setText("5")
     page.analyze_button.click()
     wait_idle(page)
 
@@ -743,7 +749,7 @@ def test_trends_chart_every_test_of_the_bike(
     bike_id = storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)
     assert not page.trends_button.isEnabled()
-    page.test_power_w.setValue(180)
+    page.setup_fields.test_power_w.setValue(180)
     imported_and_calibrated(page)
     page.analyze_button.click()
     wait_idle(page)
@@ -794,7 +800,7 @@ def test_a_tests_clip_can_be_deleted_keeping_the_test_and_its_report(
 ) -> None:  # FR-37, AC-35
     bike_id = storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(180)
+    page.setup_fields.test_power_w.setValue(180)
     imported_and_calibrated(page)
     page.analyze_button.click()
     wait_idle(page)
@@ -825,6 +831,145 @@ def test_a_tests_clip_can_be_deleted_keeping_the_test_and_its_report(
     assert Path(url.toLocalFile()).read_text(encoding="utf-8") == (
         complete_report(storage.latest_analysis(test_id).report_html, None)
     )
+
+
+def saved_test(storage: Storage, data_dir: Path, fakes: Fakes, stem: str, notes: str) -> int:
+    """Analyze and save one test of the Terravox from the page, and return its id."""
+    page = page_for(storage, data_dir, fakes)
+    page.setup_fields.test_power_w.setValue(180)
+    page.setup_fields.measurements["stem_length_mm"].setText(stem)
+    page.setup_fields.notes.setPlainText(notes)
+    imported_and_calibrated(page)
+    page.analyze_button.click()
+    wait_idle(page)
+    return max(storage.load_tests(page.bike.currentData()))
+
+
+def correcting(page: FitTestPage, row: int) -> SetupCorrection:
+    page.tests.setCurrentRow(row)
+    page.correct_setup_button.click()
+    (dialog,) = [
+        w
+        for w in QApplication.topLevelWidgets()
+        if isinstance(w, SetupCorrection) and w.isVisible()
+    ]
+    return dialog
+
+
+def save_correction(dialog: SetupCorrection) -> None:
+    save = dialog.buttons.button(QDialogButtonBox.StandardButton.Save)
+    assert save is not None
+    save.click()
+
+
+def test_a_saved_tests_setup_is_corrected_without_a_new_test(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # AC-6 amendment
+    bike_id = storage.add_bike(TERRAVOX)
+    test_id = saved_test(storage, data_dir, fakes, stem="100", notes="a")
+    report = storage.latest_analysis(test_id).report_html
+    page = page_for(storage, data_dir, fakes)
+    dialog = correcting(page, 0)
+    assert dialog.windowTitle() == "Correct the setup of 2026-12-14 09:30 · IMG_0001.MOV · 180 W"
+    assert dialog.fields.measurements["stem_length_mm"].text() == "100"
+    assert dialog.fields.notes.toPlainText() == "a"
+    assert dialog.fields.test_power_w.value() == 180
+
+    dialog.fields.measurements["stem_length_mm"].setText("90")
+    dialog.fields.notes.setPlainText("b")
+    dialog.fields.test_power_w.setValue(175)
+    save_correction(dialog)
+
+    assert not dialog.isVisible()
+    ((_, test),) = storage.load_tests(bike_id).items()
+    assert (test.setup.stem_length_mm, test.setup.notes, test.setup.test_power_w) == (90, "b", 175)
+    assert storage.latest_analysis(test_id).report_html == report
+    assert len(storage.analyses(test_id)) == 1
+    assert page.status.text() == (
+        "Setup corrected. Its report keeps the old values until the test is re-analyzed."
+    )
+    assert page.tests.currentItem().text() == "2026-12-14 09:30 · IMG_0001.MOV · 175 W"
+    assert page.setup_fields.measurements["stem_length_mm"].text() == "90"  # FR-6 prefill
+    assert page.setup_fields.notes.toPlainText() == "b"
+    assert page.setup_fields.test_power_w.value() == 175
+
+
+def test_a_correction_keeps_what_the_rider_typed_for_the_next_test(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    storage.add_bike(TERRAVOX)
+    saved_test(storage, data_dir, fakes, stem="100", notes="a")
+    page = page_for(storage, data_dir, fakes)
+    page.setup_fields.measurements["stem_length_mm"].setText("110")  # the next test's stem
+    page.setup_fields.test_power_w.setValue(200)
+    dialog = correcting(page, 0)
+
+    dialog.fields.notes.setPlainText("b")
+    save_correction(dialog)
+
+    assert page.setup_fields.measurements["stem_length_mm"].text() == "110"
+    assert page.setup_fields.notes.toPlainText() == "a"
+    assert page.setup_fields.test_power_w.value() == 200
+
+
+def test_correcting_an_older_test_leaves_the_next_tests_prefill(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    bike_id = storage.add_bike(TERRAVOX)
+    first = saved_test(storage, data_dir, fakes, stem="100", notes="a")
+    fakes.now += timedelta(minutes=20)
+    saved_test(storage, data_dir, fakes, stem="100", notes="a")
+    page = page_for(storage, data_dir, fakes)
+    dialog = correcting(page, 0)
+
+    dialog.fields.measurements["stem_length_mm"].setText("90")
+    save_correction(dialog)
+
+    assert storage.load_tests(bike_id)[first].setup.stem_length_mm == 90
+    assert page.setup_fields.measurements["stem_length_mm"].text() == "100"
+
+
+def test_a_correction_outside_its_range_is_saved_only_when_confirmed(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-45
+    bike_id = storage.add_bike(TERRAVOX)
+    saved_test(storage, data_dir, fakes, stem="300", notes="a")
+    fakes.asked.clear()  # the 300 mm stem was confirmed when the test was saved
+    page = page_for(storage, data_dir, fakes)
+    dialog = correcting(page, 0)
+    dialog.fields.measurements["crank_length_mm"].setText("17.5")  # cm typed as mm
+    fakes.answer = False
+
+    save_correction(dialog)
+
+    assert fakes.asked == [
+        "Crank length 17.5 mm is outside the typical 150 to 180 mm.\n\nKeep these values?"
+    ]
+    assert dialog.isVisible()
+    assert dialog.status.text() == "Not saved: check the values outside their typical range."
+    ((_, test),) = storage.load_tests(bike_id).items()
+    assert test.setup.crank_length_mm is None
+    fakes.answer = True
+    save_correction(dialog)
+    ((_, test),) = storage.load_tests(bike_id).items()
+    assert test.setup.crank_length_mm == 17.5
+
+
+def test_a_correction_that_isnt_a_number_is_refused(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:
+    bike_id = storage.add_bike(TERRAVOX)
+    saved_test(storage, data_dir, fakes, stem="100", notes="a")
+    page = page_for(storage, data_dir, fakes)
+    dialog = correcting(page, 0)
+    dialog.fields.measurements["stem_length_mm"].setText("9o")
+
+    save_correction(dialog)
+
+    assert dialog.status.text() == "Not saved: stem length must be a number, not '9o'."
+    ((_, test),) = storage.load_tests(bike_id).items()
+    assert test.setup.stem_length_mm == 100
+    dialog.close()
 
 
 def test_a_tests_stored_clip_is_shown_in_finder(
@@ -864,7 +1009,7 @@ def test_clips_pruned_elsewhere_show_as_deleted_when_refreshed(
 ) -> None:
     bike_id = storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(180)
+    page.setup_fields.test_power_w.setValue(180)
     imported_and_calibrated(page)
     page.analyze_button.click()
     wait_idle(page)
@@ -931,12 +1076,12 @@ def test_a_test_is_re_analyzed_from_its_stored_clip_as_a_new_version(
 ) -> None:  # FR-38, AC-36
     bike_id = storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(180)
-    page.measurements["stem_length_mm"].setText("100")
+    page.setup_fields.test_power_w.setValue(180)
+    page.setup_fields.measurements["stem_length_mm"].setText("100")
     imported_and_calibrated(page)
     page.analyze_button.click()
     wait_idle(page)
-    page.measurements["stem_length_mm"].setText("90")
+    page.setup_fields.measurements["stem_length_mm"].setText("90")
     page.analyze_button.click()
     wait_idle(page)
     first_id, second_id = storage.load_tests(bike_id)
@@ -1023,7 +1168,7 @@ def test_a_saved_tests_report_has_claudes_recommendations(
     fakes.claude = FakeClaude(streamed(GOOD, model="claude-sonnet-5-5"))
     bike_id = storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(180)
+    page.setup_fields.test_power_w.setValue(180)
     imported_and_calibrated(page)
 
     page.analyze_button.click()
@@ -1054,7 +1199,7 @@ def test_an_offline_test_is_saved_and_its_recommendations_regenerated_later(
     fakes.claude = FakeClaude(unreachable, streamed(GOOD, stop="refusal"), streamed(GOOD))
     bike_id = storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(180)
+    page.setup_fields.test_power_w.setValue(180)
     imported_and_calibrated(page)
     assert not page.regenerate_button.isEnabled()
 
@@ -1104,7 +1249,7 @@ def test_a_re_analysis_gets_its_own_recommendations(
     fakes.claude = FakeClaude(streamed(GOOD), streamed(later))
     bike_id = storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(180)
+    page.setup_fields.test_power_w.setValue(180)
     imported_and_calibrated(page)
     page.analyze_button.click()
     wait_idle(page)
@@ -1133,7 +1278,7 @@ def test_the_test_is_saved_before_claude_answers(
     fakes.claude = FakeClaude(slow)
     bike_id = storage.add_bike(TERRAVOX)
     page = page_for(storage, data_dir, fakes)
-    page.test_power_w.setValue(180)
+    page.setup_fields.test_power_w.setValue(180)
     imported_and_calibrated(page)
 
     page.analyze_button.click()
@@ -1482,12 +1627,12 @@ def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
     cameras: list[FakeCamera] = []
     guides: list[object] = []
     page = guided_page(storage, data_dir, fakes, cameras, guides)
-    page.test_power_w.setValue(200)
+    page.setup_fields.test_power_w.setValue(200)
 
     page.guided_button.click()
 
     assert guides == [page]  # the bike's first test: the setup guide comes before calibrating
-    assert page.test_power_w.value() == 180  # FR-13.a: the standard power
+    assert page.setup_fields.test_power_w.value() == 180  # FR-13.a: the standard power
     assert not page.guided_button.isEnabled()
     assert not page.bike.isEnabled()  # the test is saved to the bike it started on
     assert not page.import_button.isEnabled()

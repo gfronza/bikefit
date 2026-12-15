@@ -313,6 +313,19 @@ class Storage:
         clip_file: str | None = row[0]
         return clip_file
 
+    def correct_setup(self, test_id: int, setup: Setup) -> None:
+        """FR-5 amendment: replace a saved test's manual fields; its analyses stay as made."""
+        assignments = ", ".join(f"{field.name} = ?" for field in fields(Setup))
+        try:
+            with self._db:
+                cursor = self._db.execute(
+                    f"UPDATE test SET {assignments} WHERE id = ?", (*astuple(setup), test_id)
+                )
+        except sqlite3.Error as err:
+            raise StorageError(f"can't correct the setup of test {test_id}: {err}") from err
+        if cursor.rowcount != 1:
+            raise StorageError(f"there's no test {test_id}")
+
     def last_setup(self, bike_id: int) -> Setup | None:
         """The setup of the bike's most recent test, to prefill the next one (FR-6)."""
         with self._db:
