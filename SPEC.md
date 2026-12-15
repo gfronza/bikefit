@@ -344,6 +344,10 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
 
   - Amended 2026-12-14: spacer stack 15–80 mm. FR-31.a measures the stack to the stem's
     centreline, so a stem with no spacers already reads about 20 mm.
+  - Amended 2026-12-15: Settings lists every guided measurement with a typical range, and the
+    rider can change either end of a range or restore all the defaults. Changed ranges are kept
+    in the local database. From then on, warnings and guides use them. Values already saved
+    aren't asked about again.
 
 - **FR-46:** The system MAY let the rider replace any guide illustration with their own photo,
   and restore the default.
@@ -585,6 +589,9 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   from the test screen.
 - **AC-48:** Given stem length 300 mm is entered, then an out-of-range warning asks for
   confirmation, and confirming saves 300 mm. Given 100 mm, no warning is shown.
+  - Amended 2026-12-15: given the stem-length range changed in Settings to 60–320 mm, then
+    300 mm saves without a warning, and the stem-length guide shows 60 to 320 mm, also after a
+    restart. After restoring the defaults, 300 mm is warned about again.
 - **AC-49:** Given the rider swaps the stem-length illustration for their own photo, then the
   guide shows the photo. After a reset, it shows the bundled illustration again.
 
