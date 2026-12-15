@@ -32,7 +32,7 @@ from bikefit.camera import ContinuityCamera
 from bikefit.claude import ClientFactory, Outcome, client_for
 from bikefit.clips import delete_clip
 from bikefit.comparison import FitTestSummary
-from bikefit.errors import BikeError, BikefitError, FormError, StorageError
+from bikefit.errors import BikeError, BikefitError, FormError, PresetError, StorageError
 from bikefit.explanation import Explanation, explain_tests, render_explanation
 from bikefit.fit_test import (
     AnalysisRecord,
@@ -640,8 +640,16 @@ class FitTestPage(QWidget):
             (test.created_at, self._storage.latest_analysis(test_id).metrics)
             for test_id, test in self._storage.load_tests(bike_id).items()
         ]
+        preset_name = self._storage.load_bikes()[bike_id].preset
+        self.status.clear()
+        try:
+            preset: Preset | None = load_preset(self._data_dir / "presets", preset_name)
+        except PresetError as err:
+            preset = None
+            self.status.setText(f"Trends opened without target ranges: {err}.")
         self._open_page(
-            f"trends-bike-{bike_id}.html", render_trends(self.bike.currentText(), history)
+            f"trends-bike-{bike_id}.html",
+            render_trends(self.bike.currentText(), history, preset),
         )
 
     def _open_page(self, name: str, html: str) -> None:

@@ -708,6 +708,19 @@ def test_trends_chart_every_test_of_the_bike(
         f"2026-12-14 09:30: {first:.1f}°",
         f"2026-12-14 10:30: {second:.1f}°",
     ]
+    assert '<h2>Torso angle (stroke mean)</h2>\n<p class="target">Target 45 to 58°</p>' in html
+    assert "<rect " in torso  # the gravel preset's band
+
+    # A preset the rider broke by hand still lets the trends open, without bands.
+    (data_dir / "presets" / "gravel.yaml").write_text("ranges: [", encoding="utf-8")
+    page.trends_button.click()
+    assert "<rect " not in trends.read_text(encoding="utf-8")
+    assert page.status.text().startswith("Trends opened without target ranges: ")
+
+    (data_dir / "presets" / "gravel.yaml").unlink()  # the bundled preset comes back
+    page.trends_button.click()
+    assert "<rect " in trends.read_text(encoding="utf-8")
+    assert page.status.text() == ""
 
 
 def test_a_tests_clip_can_be_deleted_keeping_the_test_and_its_report(
