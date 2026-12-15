@@ -146,6 +146,12 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   - saddle top
   - saddle nose
   - bar contact point
+  - Amended 2026-12-15: beside the frame, a magnifier shows the frame's own pixels around the
+    pointer at 4 times their size, with a crosshair on the point a click would set. The arrow
+    keys move the last click by one frame pixel, and the magnifier then centres on that click.
+    Reason: the frame is shown at about half size, so a click lands only to about 2 frame
+    pixels. On the rider's first real tests the axle line's angle varied by 0.8° between
+    calibrations of the same bike, and each 0.1° moved setback by about 1.1 mm.
 - **FR-8:** The system shall compute the scale in mm per pixel as the wheelbase divided by the
   pixel distance between the two axle points. The wheelbase comes from the bike's geometry, or
   from a value the user enters for the test.
@@ -478,6 +484,9 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
 ### Calibration and bike measurements
 - **AC-7:** Given axle clicks 1000 px apart and a wheelbase of 1000 mm, when calibration
   completes, then the scale is 1.000 mm/px (±0.1%).
+  - Amended 2026-12-15: given the pointer over a frame pixel, then the magnifier's centre shows
+    that pixel at 4 times its size. Given a click, when the right arrow is pressed twice, then
+    that point is 2 frame pixels further right.
 - **AC-8:** Given axle clicks whose connecting line is tilted 2.0° from image horizontal, then a
   level warning is shown, saying measurements are corrected to the axle line. Given 0.5°, no
   warning is shown.
