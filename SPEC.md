@@ -250,6 +250,9 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
     (power has its own warning, FR-22.b). Reason: clicks are good to 5 mm (NFR-4), so two
     clicks of an unchanged bike would otherwise read as a change.
 - **FR-28:** The system shall chart each metric's median across all tests of a bike.
+  - Amended 2026-12-15: each chart also shades the metric's target range from the bike's preset,
+    so the rider can see whether changes move the median toward it. A metric without a range,
+    or a preset that can't be read, is charted without one.
 
 ### Claude interpretation
 
@@ -539,6 +542,8 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
 - **AC-27:** Given two setup fields changed since the previous test, then a multiple-change warning
   is shown. Given one changed field, no warning is shown.
 - **AC-28:** Given a bike with 5 tests, then each metric's trend chart has 5 points in test order.
+  - Amended 2026-12-15: given a preset range of 140 to 150° for knee angle at BDC, then that
+    chart shades 140 to 150° and names the range.
 
 ### Claude interpretation
 - **AC-29:** Given a fixture test, when recommendations are generated, then the output validates
