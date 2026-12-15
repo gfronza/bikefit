@@ -148,9 +148,13 @@ class SettingsPage(QWidget):
             name: (float(low.value()), float(high.value()))
             for name, (low, high) in self.ranges.items()
         }
-        if backwards := [GUIDES[name].title for name, (low, high) in typed.items() if low >= high]:
+        backwards = [
+            GUIDES[name].title.lower() for name, (low, high) in typed.items() if low >= high
+        ]
+        if backwards:
             self.status.setText(
-                f"Ranges not saved: {', '.join(backwards)} must start below where it ends."
+                "Ranges not saved: a range must start below where it ends."
+                f" Check {', '.join(backwards)}."
             )
             return
         changed = {

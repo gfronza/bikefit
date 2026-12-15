@@ -76,12 +76,15 @@ def test_a_range_that_ends_below_its_start_is_not_saved(tmp_path: Path) -> None:
         page = SettingsPage(storage, tmp_path)
         page.ranges["crank_length_mm"][0].setValue(180)
         page.ranges["crank_length_mm"][1].setValue(175)
+        page.ranges["wheelbase_mm"][0].setValue(1000)
+        page.ranges["wheelbase_mm"][1].setValue(1000)  # equal ends leave no typical value
         page.ranges["stem_length_mm"][1].setValue(320)
 
         page.save_ranges_button.click()
 
         assert page.status.text() == (
-            "Ranges not saved: Crank length must start below where it ends."
+            "Ranges not saved: a range must start below where it ends."
+            " Check crank length, wheelbase."
         )
         assert storage.typical_ranges() == {}
 
