@@ -64,7 +64,7 @@ def test_asks_for_each_point_by_name(view: CalibrationView) -> None:
     for at in CLICKS[3:5]:
         click(view, at)
     assert view.prompt().startswith(
-        "Click the bar contact point (top of the hood, where your palm rests): 6 of 6"
+        "Click the hood tip (front corner of the brake hood, ahead of your hand): 6 of 6"
     )
 
 

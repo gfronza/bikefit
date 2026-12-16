@@ -447,6 +447,20 @@ def _tape_check() -> str:
     )
 
 
+# The brake hood on the bar's forward bend, rising to a tip ahead of the hand (FR-7).
+HOOD_TIP = (BAR[0] + 21, BAR[1] - 7)
+
+
+def hood(colour: str) -> str:
+    """The brake hood and lever, drawn only where the hood tip is the point to click."""
+    return path(
+        f"M{BAR[0] + 6},{BAR[1] - 2} L{HOOD_TIP[0]},{HOOD_TIP[1]} "
+        f"L{HOOD_TIP[0] - 2},{HOOD_TIP[1] + 6} L{BAR[0] + 17},{BAR[1] + 8}",
+        colour,
+        3,
+    ) + line((BAR[0] + 17, BAR[1] + 8), (BAR[0] + 19, BAR[1] + 30), colour, 2)
+
+
 # The six calibration clicks (FR-43), named after bikefit.calibration.Point.
 CALIBRATION_POINTS = {
     "rear_axle": REAR,
@@ -454,15 +468,24 @@ CALIBRATION_POINTS = {
     "bb": BB,
     "saddle_top": SADDLE_TOP,
     "saddle_nose": SADDLE_NOSE,
-    "bar": HOOD,
+    "bar": HOOD_TIP,
 }
 
 for _name, _point in CALIBRATION_POINTS.items():
+    # The hood is small: a wider ring leaves it in view around the dot.
+    _ring = 24 if _name == "bar" else 16
+    _edge = _ring * 0.75
     ILLUSTRATIONS[f"click_{_name}"] = scene(
         bike(SOFT)
-        + circle(_point, 16, ACCENT, 3.5)
+        + (hood(INK) if _name == "bar" else "")
+        + circle(_point, _ring, ACCENT, 3.5)
         + dot(_point, 5, ACCENT)
-        + line((_point[0] + 12, _point[1] - 12), (_point[0] + 30, _point[1] - 30), ACCENT, 3)
+        + line(
+            (_point[0] + _edge, _point[1] - _edge),
+            (_point[0] + _edge + 18, _point[1] - _edge - 18),
+            ACCENT,
+            3,
+        )
     )
 
 

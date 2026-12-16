@@ -264,8 +264,9 @@ def fit_facts(
         "setup": {
             "saddle_height_mm": round(measured.saddle_height_mm),
             "saddle_setback_mm": round(measured.setback_mm),
-            "saddle_to_bar_reach_mm": round(measured.reach_mm),
-            "saddle_to_bar_drop_mm": round(measured.drop_mm),
+            "saddle_to_hood_reach_mm": round(measured.reach_mm),
+            "saddle_to_hood_drop_mm": round(measured.drop_mm),
+            "reach_and_drop_to": measured.bar_point.value,
             **{k: v for k, v in asdict(setup).items() if v not in (None, "")},
         },
         "test": {

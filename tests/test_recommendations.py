@@ -393,8 +393,9 @@ def test_claude_reads_the_tests_metrics_targets_setup_geometry_and_profile() -> 
         "setup": {
             "saddle_height_mm": 720,
             "saddle_setback_mm": 61,
-            "saddle_to_bar_reach_mm": 540,
-            "saddle_to_bar_drop_mm": 80,
+            "saddle_to_hood_reach_mm": 540,
+            "saddle_to_hood_drop_mm": 80,
+            "reach_and_drop_to": "hood tip",
             "test_power_w": 180,
             "stem_length_mm": 100,
             "stem_angle_deg": -6,

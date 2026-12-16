@@ -10,6 +10,8 @@ from bikefit.comparison import (
     MEASURED_FIELDS,
     SETUP_FIELDS,
     FitTestSummary,
+    measured_change,
+    not_comparable,
     power_mismatch_warning,
 )
 from bikefit.metrics import Metric
@@ -103,8 +105,10 @@ def _measured_row(name: str, label: str, pairs: Pairs) -> str:
         now = round(getattr(later.measurements, name))
         if earlier is None:
             return f"{now} mm"
-        # From the values as shown, so the change matches the numbers beside it.
-        return f"{now} mm\n{now - round(getattr(earlier.measurements, name)):+d} mm"
+        change = measured_change(name, earlier.measurements, later.measurements)
+        if change is None:
+            return f"{now} mm\n{not_comparable(later.measurements)}"
+        return f"{now} mm\n{change:+d} mm"
 
     return _row(label, [cell(earlier, later) for earlier, later in pairs])
 

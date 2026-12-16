@@ -5,10 +5,12 @@ from pathlib import Path
 import pytest
 
 from bikefit.calibration import (
+    BarPoint,
     Calibration,
     Pixel,
     Point,
     calibration_path,
+    calibration_to_json,
     load_calibration,
     save_calibration,
 )
@@ -68,7 +70,7 @@ def test_a_lower_front_axle_says_the_rear_is_higher() -> None:
 @pytest.mark.parametrize(
     ("points", "wheelbase_mm", "message"),
     [
-        ({k: v for k, v in BIKE.items() if k is not Point.BAR}, 1000.0, "missing points: bar"),
+        ({k: v for k, v in BIKE.items() if k is not Point.BAR}, 1000.0, "missing points: hood tip"),
         (BIKE, 0.0, "wheelbase must be positive"),
         (BIKE, math.nan, "wheelbase must be positive"),
         (BIKE, math.inf, "wheelbase must be positive"),
@@ -185,3 +187,36 @@ def test_measurements_follow_the_axle_line_not_the_image(facing: str, degrees: f
         assert getattr(tilted.measurements, name) == pytest.approx(
             getattr(level.measurements, name), abs=0.5
         ), name
+
+
+@pytest.mark.parametrize("bar_point", list(BarPoint))
+def test_a_calibration_keeps_where_the_bar_was_clicked(
+    tmp_path: Path, bar_point: BarPoint
+) -> None:  # FR-7 amendment
+    path = tmp_path / "ride.calibration.json"
+    calibration = Calibration(BIKE, wheelbase_mm=1000.0, frame_s=0.0, bar_point=bar_point)
+
+    save_calibration(calibration, path)
+
+    assert load_calibration(path).measurements.bar_point is bar_point
+
+
+def test_a_calibration_from_before_the_hood_tip_was_clicked_at_the_top_of_the_hood(
+    tmp_path: Path,
+) -> None:  # FR-7 amendment
+    path = tmp_path / "ride.calibration.json"
+    saved = json.loads(calibration_to_json(Calibration(BIKE, wheelbase_mm=1000.0, frame_s=0.0)))
+    del saved["bar_point"]
+    path.write_text(json.dumps(saved), encoding="utf-8")
+
+    assert load_calibration(path).bar_point is BarPoint.HOOD_TOP
+    assert Calibration(BIKE, wheelbase_mm=1000.0, frame_s=0.0).bar_point is BarPoint.HOOD_TIP
+
+
+def test_an_unknown_bar_point_is_a_damaged_calibration(tmp_path: Path) -> None:
+    path = tmp_path / "ride.calibration.json"
+    saved = json.loads(calibration_to_json(Calibration(BIKE, wheelbase_mm=1000.0, frame_s=0.0)))
+    path.write_text(json.dumps(saved | {"bar_point": "stem"}), encoding="utf-8")
+
+    with pytest.raises(CalibrationError, match="not a usable calibration"):
+        load_calibration(path)

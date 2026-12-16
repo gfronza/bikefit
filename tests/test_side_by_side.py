@@ -5,6 +5,7 @@ import pytest
 from test_comparison import BEFORE, POINTS, raised
 
 from bikefit.analysis import KeyFrame
+from bikefit.calibration import BarPoint
 from bikefit.comparison import FitTestSummary
 from bikefit.metrics import Metric, Summary
 from bikefit.presets import Preset, Range
@@ -96,3 +97,17 @@ def test_a_test_without_a_metric_or_pictures_says_so() -> None:
 def test_side_by_side_takes_two_to_three_tests(count: int) -> None:
     with pytest.raises(ValueError, match=f"side by side takes 2 to 3 tests, got {count}"):
         render_side_by_side("Terravox", [column(day, 0, 140.0) for day in range(count)], None)
+
+
+def test_reach_clicked_at_a_different_point_is_not_compared() -> None:  # FR-7 amendment
+    hood_top = dataclasses.replace(raised(POINTS, 0), bar_point=BarPoint.HOOD_TOP).measurements
+    first = column(0, 0, 140.0)
+    first = Column(dataclasses.replace(first.test, measurements=hood_top), PICTURES)
+
+    html = render_side_by_side("Terravox", [first, column(1, 0, 140.0)], None)
+
+    assert cells(html, "Saddle-to-hood reach") == [
+        "500 mm",
+        "500 mm\nnot comparable (hood tip now)",
+    ]
+    assert cells(html, "Saddle height") == ["700 mm", "700 mm\n+0 mm"]

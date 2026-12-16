@@ -28,7 +28,7 @@ HINTS = {
     Point.REAR_AXLE: " (the trainer's axle on a direct-drive trainer)",
     # Where the tape check measures to, so click and tape heights compare (NFR-4).
     Point.SADDLE_TOP: " (where the seat tube's line meets the top of the saddle)",
-    Point.BAR: " (top of the hood, where your palm rests)",
+    Point.BAR: " (front corner of the brake hood, ahead of your hand)",
 }
 MARKER = QColor(255, 40, 200)  # magenta: rare on bikes and rooms
 MAGNIFIER = QSizeF(200, 200)  # under the example

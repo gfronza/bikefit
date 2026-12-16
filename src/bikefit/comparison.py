@@ -28,9 +28,11 @@ MAX_POWER_DIFFERENCE_W = 5
 MEASURED_FIELDS = {
     "saddle_height_mm": "Saddle height",
     "setback_mm": "Saddle setback",
-    "reach_mm": "Saddle-to-bar reach",
-    "drop_mm": "Saddle-to-bar drop",
+    "reach_mm": "Saddle-to-hood reach",
+    "drop_mm": "Saddle-to-hood drop",
 }
+# Measured to the bar click, which moved from the top of the hood to its tip (FR-7 amendment).
+BAR_FIELDS = ("reach_mm", "drop_mm")
 # Clicks are good to 5 mm (NFR-4), so a smaller move may be click noise, not a change.
 MEASURED_CHANGE_MM = 5
 
@@ -55,6 +57,20 @@ class Combined:
     high: float
 
 
+def measured_change(name: str, before: BikeMeasurements, after: BikeMeasurements) -> int | None:
+    """A measured field's change as the two values are shown, or None when the bar was
+    clicked at different points, so reach and drop can't be compared."""
+    if name in BAR_FIELDS and before.bar_point != after.bar_point:
+        return None
+    after_mm: int = round(getattr(after, name))
+    before_mm: int = round(getattr(before, name))
+    return after_mm - before_mm
+
+
+def not_comparable(after: BikeMeasurements) -> str:
+    return f"not comparable ({after.bar_point.value} now)"
+
+
 def changed_position_fields(
     before: Setup, after: Setup, measured_before: BikeMeasurements, measured_after: BikeMeasurements
 ) -> list[str]:
@@ -62,8 +78,7 @@ def changed_position_fields(
     measured = [
         label
         for name, label in MEASURED_FIELDS.items()
-        if abs(round(getattr(measured_after, name)) - round(getattr(measured_before, name)))
-        > MEASURED_CHANGE_MM
+        if abs(measured_change(name, measured_before, measured_after) or 0) > MEASURED_CHANGE_MM
     ]
     typed = [
         SETUP_FIELDS[name][0]

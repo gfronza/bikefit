@@ -230,7 +230,7 @@ def accent_dot(path: Path) -> tuple[float, float]:
         (Point.BB, "click_bb.svg", (176.7, 223.7)),
         (Point.SADDLE_TOP, "click_saddle_top.svg", (141.7, 105.5)),
         (Point.SADDLE_NOSE, "click_saddle_nose.svg", (157.2, 105.9)),
-        (Point.BAR, "click_bar.svg", (268.0, 121.7)),
+        (Point.BAR, "click_bar.svg", (275.1, 115.4)),
     ],
 )
 def test_each_calibration_example_circles_its_own_point(

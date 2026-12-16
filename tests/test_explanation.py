@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from test_recommendations import MODEL, FakeClaude, streamed
 
-from bikefit.calibration import BikeMeasurements
+from bikefit.calibration import BarPoint, BikeMeasurements
 from bikefit.claude import ClaudeCall, save_api_key
 from bikefit.comparison import FitTestSummary
 from bikefit.explanation import (
@@ -250,11 +250,13 @@ def test_claude_gets_both_tests_in_order_and_a_matching_schema() -> None:  # FR-
         "earlier_test": {
             "date": "2026-12-01",
             "setup": setup,
+            "reach_and_drop_to": "hood tip",
             "metrics": {"knee_bdc": 136.0, "torso": 40.0},
         },
         "later_test": {
             "date": "2026-12-14",
             "setup": setup | {"saddle_height_mm": 708, "test_power_w": 220},
+            "reach_and_drop_to": "hood tip",
             "metrics": {"knee_bdc": 142.0, "torso": 40.0},
         },
         "changed_setup_fields": [
@@ -272,3 +274,13 @@ def test_claude_gets_both_tests_in_order_and_a_matching_schema() -> None:  # FR-
         "power_warning": "Test power differs from the previous test (180 W, now 220 W);"
         " joint angles change with effort, so compare with care.",
     }
+
+
+def test_reach_and_drop_clicked_at_different_points_dont_count_as_changed() -> None:
+    # FR-7 amendment: the earlier test clicked the top of the hood, the later its tip.
+    earlier = replace(
+        EARLIER, measurements=BikeMeasurements(700.0, 60.0, 540.0, 80.0, BarPoint.HOOD_TOP)
+    )
+    later = replace(EARLIER, measurements=BikeMeasurements(700.0, 60.0, 580.0, 70.0))
+
+    assert changed_fields(earlier, later) == []

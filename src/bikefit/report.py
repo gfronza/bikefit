@@ -7,11 +7,14 @@ from bikefit.analysis import MIN_USABLE_STROKES, Analysis, KeyFrame
 from bikefit.bar_position import BarPosition, Cockpit, bar_position
 from bikefit.calibration import BikeMeasurements, Calibration
 from bikefit.comparison import (
+    BAR_FIELDS,
     MEASURED_FIELDS,
     SETUP_FIELDS,
     FitTestSummary,
     combine,
+    measured_change,
     multiple_changes_warning,
+    not_comparable,
     power_mismatch_warning,
 )
 from bikefit.kops import why_not
@@ -307,10 +310,10 @@ def _comparison_section(
             label,
             f"{round(getattr(previous.measurements, name))} mm",
             f"{round(getattr(measured, name))} mm",
-            # From the values as shown, so the change matches the numbers beside it.
-            f"{round(getattr(measured, name)) - round(getattr(previous.measurements, name)):+d} mm",
+            not_comparable(measured) if change is None else f"{change:+d} mm",
         )
         for name, label in MEASURED_FIELDS.items()
+        for change in [measured_change(name, previous.measurements, measured)]
     ]
     setup_rows = (
         "\n".join(measured_rows)
@@ -456,7 +459,9 @@ def _measurement_rows(calibration: Calibration | None) -> dict[str, str]:
         return {}
     measured = calibration.measurements
     return {
-        label: f"{round(getattr(measured, name))} mm" for name, label in MEASURED_FIELDS.items()
+        label: f"{round(getattr(measured, name))} mm"
+        + (f", to the {measured.bar_point.value}" if name in BAR_FIELDS else "")
+        for name, label in MEASURED_FIELDS.items()
     }
 
 

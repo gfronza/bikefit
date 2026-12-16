@@ -18,7 +18,16 @@ class Point(StrEnum):
     BB = "BB centre"
     SADDLE_TOP = "saddle top"
     SADDLE_NOSE = "saddle nose"
-    BAR = "bar contact point"
+    # Named BAR in stored calibrations, which `BarPoint` says where it was clicked.
+    BAR = "hood tip"
+
+
+class BarPoint(StrEnum):
+    """Where the bar click was made (FR-7 amendment); reach and drop depend on it."""
+
+    HOOD_TIP = "hood tip"
+    HOOD_TOP = "top of the hood"
+    """Before 2026-12-16: under the palm, so hard to click on the same spot twice."""
 
 
 type Pixel = tuple[float, float]
@@ -33,9 +42,11 @@ class BikeMeasurements:
     setback_mm: float
     """Positive when the saddle nose is behind the BB."""
     reach_mm: float
-    """Saddle nose to bar, along road horizontal."""
+    """Saddle nose to the bar click, along road horizontal."""
     drop_mm: float
     """Positive when the bar is below the saddle nose."""
+    bar_point: BarPoint = BarPoint.HOOD_TIP
+    """What reach and drop are measured to."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +56,7 @@ class Calibration:
     wheelbase_mm: float
     frame_s: float
     """Capture time of the still frame the points were clicked on."""
+    bar_point: BarPoint = BarPoint.HOOD_TIP
 
     def __post_init__(self) -> None:
         if set(self.points) != set(Point):
@@ -103,6 +115,7 @@ class Calibration:
             setback_mm=-along(forward, Point.BB, Point.SADDLE_NOSE),
             reach_mm=along(forward, Point.SADDLE_NOSE, Point.BAR),
             drop_mm=-along(up, Point.SADDLE_NOSE, Point.BAR),
+            bar_point=self.bar_point,
         )
 
     @property
@@ -127,6 +140,7 @@ def calibration_to_json(calibration: Calibration) -> str:
         "wheelbase_mm": calibration.wheelbase_mm,
         "frame_s": calibration.frame_s,
         "points": {point.name.lower(): list(xy) for point, xy in calibration.points.items()},
+        "bar_point": calibration.bar_point.name.lower(),
     }
     return json.dumps(data, indent=2) + "\n"
 
@@ -139,7 +153,11 @@ def calibration_from_json(text: str, source: str) -> Calibration:
             Point[name.upper()]: (float(xy[0]), float(xy[1])) for name, xy in data["points"].items()
         }
         return Calibration(
-            points=points, wheelbase_mm=float(data["wheelbase_mm"]), frame_s=float(data["frame_s"])
+            points=points,
+            wheelbase_mm=float(data["wheelbase_mm"]),
+            frame_s=float(data["frame_s"]),
+            # Calibrations from before the hood tip don't say where the bar was clicked.
+            bar_point=BarPoint[data.get("bar_point", "hood_top").upper()],
         )
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as err:
         raise CalibrationError(f"{source} is not a usable calibration: {err}") from err

@@ -24,6 +24,7 @@ from bikefit.comparison import (
     MEASURED_FIELDS,
     SETUP_FIELDS,
     FitTestSummary,
+    measured_change,
     power_mismatch_warning,
 )
 from bikefit.metrics import Metric
@@ -36,7 +37,8 @@ SYSTEM = """You're an experienced bike fitter explaining to a rider what changed
 of their tests in BikeFit, a fitting app that films the rider from the side on a trainer and \
 measures joint angles. Every number was measured or typed in: take it as correct, and don't \
 estimate anything that wasn't measured. Metrics are in degrees, except kops: how far the \
-knee is ahead (+) or behind (-) the pedal spindle at 3 o'clock, in mm.
+knee is ahead (+) or behind (-) the pedal spindle at 3 o'clock, in mm. Reach and drop are \
+measured to the point each test's reach_and_drop_to names.
 
 Start with a short summary. Then explain every setup field listed as changed: what the change \
 does to the rider's position. Then explain every metric whose classification against its \
@@ -68,9 +70,7 @@ def changed_fields(earlier: FitTestSummary, later: FitTestSummary) -> list[str]:
     measured = [
         name
         for name in MEASURED_FIELDS
-        if abs(
-            round(getattr(later.measurements, name)) - round(getattr(earlier.measurements, name))
-        )
+        if abs(measured_change(name, earlier.measurements, later.measurements) or 0)
         > MEASURED_CHANGE_MM
     ]
     typed = [
@@ -142,6 +142,7 @@ def _facts(
         return {
             "date": f"{summary.created_at:%Y-%m-%d}",
             "setup": {name: _value(summary, name) for name in FIELD_LABELS},
+            "reach_and_drop_to": summary.measurements.bar_point.value,
             "metrics": {
                 metric.name.lower(): round(value.median, 1)
                 for metric, value in summary.metrics.items()

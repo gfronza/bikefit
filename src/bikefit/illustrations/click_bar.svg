@@ -21,8 +21,10 @@
 <line x1="165.0" y1="215.0" x2="203.0" y2="215.0" stroke="#9aa0a6" stroke-width="4" stroke-linecap="round"/>
 <line x1="196.0" y1="215.0" x2="210.0" y2="215.0" stroke="#9aa0a6" stroke-width="4" stroke-linecap="round"/>
 <circle cx="165.0" cy="215.0" r="3" stroke="#9aa0a6" stroke-width="0" fill="#9aa0a6"/>
-<circle cx="282.1" cy="84.2" r="16" stroke="#d9480f" stroke-width="3.5" fill="none"/>
-<circle cx="282.1" cy="84.2" r="5" stroke="#d9480f" stroke-width="0" fill="#d9480f"/>
-<line x1="294.1" y1="72.2" x2="312.1" y2="54.2" stroke="#d9480f" stroke-width="3" stroke-linecap="round"/>
+<path d="M276.1,81.2 L291.1,76.2 L289.1,82.2 L287.1,91.2" stroke="#222" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="287.1" y1="91.2" x2="289.1" y2="113.2" stroke="#222" stroke-width="2" stroke-linecap="round"/>
+<circle cx="291.1" cy="76.2" r="24" stroke="#d9480f" stroke-width="3.5" fill="none"/>
+<circle cx="291.1" cy="76.2" r="5" stroke="#d9480f" stroke-width="0" fill="#d9480f"/>
+<line x1="309.1" y1="58.2" x2="327.1" y2="40.2" stroke="#d9480f" stroke-width="3" stroke-linecap="round"/>
 </g>
 </svg>

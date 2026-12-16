@@ -153,8 +153,8 @@ def test_report_shows_the_bike_measurements_and_torso_against_the_axle_line() ->
 
     assert "<dt>Saddle height</dt><dd>700 mm</dd>" in html  # FR-10
     assert "<dt>Saddle setback</dt><dd>20 mm</dd>" in html
-    assert "<dt>Saddle-to-bar reach</dt><dd>500 mm</dd>" in html
-    assert "<dt>Saddle-to-bar drop</dt><dd>85 mm</dd>" in html
+    assert "<dt>Saddle-to-hood reach</dt><dd>500 mm, to the hood tip</dd>" in html
+    assert "<dt>Saddle-to-hood drop</dt><dd>85 mm, to the hood tip</dd>" in html
     assert "Torso angle (stroke mean) is against the axle line." in html
 
 

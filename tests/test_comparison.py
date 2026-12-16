@@ -7,10 +7,11 @@ import pytest
 from test_report import strokes_analysis
 
 from bikefit.analysis import MeasuredStroke
-from bikefit.calibration import Calibration, Point
+from bikefit.calibration import BarPoint, Calibration, Point
 from bikefit.comparison import (
     Combined,
     FitTestSummary,
+    changed_position_fields,
     combine,
     multiple_changes_warning,
     power_mismatch_warning,
@@ -306,3 +307,44 @@ def test_without_same_setup_tests_the_report_combines_nothing() -> None:  # AC-2
 
     assert "Same setup" not in html
     assert "run-to-run" not in html
+
+
+HOOD_TOP = dataclasses.replace(CALIBRATION, bar_point=BarPoint.HOOD_TOP)
+# The hood tip sits 40 mm ahead of where the palm rests and 10 mm higher.
+HOOD_TIP = Calibration({**POINTS, Point.BAR: (1040.0, 890.0)}, wheelbase_mm=1000, frame_s=1.0)
+
+
+def test_reach_and_drop_clicked_at_different_points_are_not_compared() -> None:
+    # AC-10 amendment (FR-7)
+    previous = FitTestSummary(datetime(2026, 12, 16, tzinfo=UTC), BEFORE, HOOD_TOP.measurements, {})
+
+    html = render_report(
+        CLIP,
+        strokes_analysis(detected=20, usable=20),
+        HOOD_TIP,
+        None,
+        setup=dataclasses.replace(BEFORE, stem_length_mm=110.0),
+        previous=previous,
+    )
+
+    assert (
+        "<td>Saddle-to-hood reach</td><td>500 mm</td><td>540 mm</td>"
+        "<td>not comparable (hood tip now)</td>"
+    ) in html
+    assert (
+        "<td>Saddle-to-hood drop</td><td>85 mm</td><td>75 mm</td>"
+        "<td>not comparable (hood tip now)</td>"
+    ) in html
+    assert "<dt>Saddle-to-hood reach</dt><dd>540 mm, to the hood tip</dd>" in html
+    # Only the stem counts as a change.
+    assert "setup fields changed" not in html
+    assert (
+        changed_position_fields(BEFORE, BEFORE, HOOD_TOP.measurements, HOOD_TIP.measurements) == []
+    )
+    assert same_setup_run([previous], BEFORE, HOOD_TIP.measurements) == (previous,)
+
+
+def test_an_older_test_reports_reach_to_the_top_of_the_hood() -> None:
+    html = render_report(CLIP, strokes_analysis(detected=20, usable=20), HOOD_TOP, None)
+
+    assert "<dt>Saddle-to-hood reach</dt><dd>500 mm, to the top of the hood</dd>" in html
