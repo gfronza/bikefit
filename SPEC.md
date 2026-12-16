@@ -214,6 +214,18 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   - FR-13.a: Before the warm-up starts, the system shall tell the rider to set the trainer to ERG
     mode at the standard test power, showing that wattage. It shall prefill the test power field
     with it.
+  - Amended 2026-12-16: during the capture, the guided test also records where the rider sits
+    and holds the bar, from the live tracker and the test's calibration: the hip's distance
+    ahead of the saddle nose, and the wrist's distance ahead of and above the hood tip, along
+    road horizontal and vertical, each the median over the capture. During a later guided
+    test's warm-up on the same bike, it compares the last 3 s with the latest test that has
+    them. It tells the rider to sit further forward or back when the hip is more than 10 mm
+    off, and to move the hands when the wrist is more than 25 mm off; otherwise it says each
+    matches. It never cues the torso or joint angles, which setup changes are meant to move.
+    Distances use the bike-plane scale, so they're approximate, but they compare like with
+    like: the same tracker, and a camera lined up as before (FR-12 amendment). Reason: two runs
+    at one setup differed by 11.5 mm in KOPS and 22° at the elbow, because the rider sat
+    further back and held the bar differently.
 - **FR-14:** The system shall import a video file (MOV or MP4, H.264 or HEVC, up to 240 fps) as a
   test capture, and use the file's native frame rate.
   - Amended 2026-12-11: the native frame rate is the capture clock's rate: one tick is the median
@@ -590,6 +602,9 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
 - **AC-13:** Given the default durations, when the guided sequence runs, then capture starts
   after 120 s of warm-up, stops on its own at 45 s, and the clip is saved. Given durations of
   60 s and 30 s, then the sequence uses them.
+  - Amended 2026-12-16: given a latest test with the hip 30 mm behind the saddle nose, when the
+    warm-up's last 3 s have it 45 mm behind, then the warm-up says to sit about 15 mm further
+    forward. Given the wrist within 25 mm of that test's, then it says the hands match.
 - **AC-13.a:** Given a standard test power of 180 W, when the guided sequence starts, then an ERG
   instruction showing 180 W appears before the warm-up and the test power field is prefilled with
   180 W.
