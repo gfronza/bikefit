@@ -17,6 +17,7 @@ from bikefit.camera import ContinuityCamera
 from bikefit.errors import CameraError
 from bikefit.fit_test import TrackerFactory
 from bikefit.guided import Durations
+from bikefit.live import LineUp
 from bikefit.live_view import CameraFactory, LiveView
 from bikefit.mediapipe_tracker import MediaPipeTracker
 from bikefit.recorder import Recorded
@@ -57,8 +58,9 @@ class GuidedTest(LiveView):
         click: PointClicker,
         make_camera: CameraFactory = ContinuityCamera,
         track_with: TrackerFactory = MediaPipeTracker,
+        line_up: LineUp | None = None,
     ) -> None:
-        super().__init__(side, make_camera, track_with)
+        super().__init__(side, make_camera, track_with, line_up)
         self.setWindowTitle("BikeFit guided test")
         self._wheelbase_mm = wheelbase_mm
         self._power_w = power_w
@@ -67,6 +69,7 @@ class GuidedTest(LiveView):
         self._click = click
         self._points: dict[Point, Pixel] = {}
         self._still_s = 0.0
+        self._frame_size = (0, 0)
         self._recording_from_s = 0.0
         self._left_s = 0
         self._gave_up = False
@@ -89,8 +92,9 @@ class GuidedTest(LiveView):
 
     def _ask_to_calibrate(self, before: str = "") -> None:
         self.step.setText(
-            f"{before}Step 1 of 3: get off the bike so the saddle and bar are in view, then "
-            "press Calibrate and click the six points."
+            f"{before}Step 1 of 3: get off the bike so the saddle and bar are in view"
+            + ("" if self._line_up is None else ", line it up with the green points")
+            + ", then press Calibrate and click the six points."
         )
         self.action.setText("Calibrate")
         self._next = self._calibrate
@@ -105,6 +109,8 @@ class GuidedTest(LiveView):
             self._ask_to_calibrate("Calibration closed before saving. ")
             return
         self._points, self._still_s = points, captured_s
+        height, width = frame.shape[:2]
+        self._frame_size = (width, height)
         self.step.setText(
             f"Step 2 of 3: set the trainer to ERG at {self._power_w} W, get on and start "
             "pedalling, then press Start warm-up."
@@ -186,7 +192,10 @@ class GuidedTest(LiveView):
         assert isinstance(result, Recorded)
         # The still came before the capture; the clip's own frames hide the saddle under the rider.
         calibration = Calibration(
-            self._points, self._wheelbase_mm, round(self._still_s - self._recording_from_s, 2)
+            self._points,
+            self._wheelbase_mm,
+            round(self._still_s - self._recording_from_s, 2),
+            frame_size=self._frame_size,
         )
         self.step.setText(f"Recorded {result.frames} frames. The Test tab analyzes them now.")
         self.captured.emit(GuidedCapture(calibration, result))

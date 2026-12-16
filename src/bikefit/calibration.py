@@ -57,6 +57,8 @@ class Calibration:
     frame_s: float
     """Capture time of the still frame the points were clicked on."""
     bar_point: BarPoint = BarPoint.HOOD_TIP
+    frame_size: tuple[int, int] | None = None
+    """Width and height of the frame the points were clicked on; None before 2026-12-16."""
 
     def __post_init__(self) -> None:
         if set(self.points) != set(Point):
@@ -142,6 +144,8 @@ def calibration_to_json(calibration: Calibration) -> str:
         "points": {point.name.lower(): list(xy) for point, xy in calibration.points.items()},
         "bar_point": calibration.bar_point.name.lower(),
     }
+    if calibration.frame_size is not None:
+        data["frame_size"] = list(calibration.frame_size)
     return json.dumps(data, indent=2) + "\n"
 
 
@@ -158,6 +162,9 @@ def calibration_from_json(text: str, source: str) -> Calibration:
             frame_s=float(data["frame_s"]),
             # Calibrations from before the hood tip don't say where the bar was clicked.
             bar_point=BarPoint[data.get("bar_point", "hood_top").upper()],
+            frame_size=None
+            if (size := data.get("frame_size")) is None
+            else (int(size[0]), int(size[1])),
         )
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as err:
         raise CalibrationError(f"{source} is not a usable calibration: {err}") from err

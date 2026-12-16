@@ -4,6 +4,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import override
 
@@ -12,9 +13,20 @@ import pytest
 from cv2.typing import MatLike
 from PySide6.QtWidgets import QApplication
 
+from bikefit.calibration import Calibration, Point
 from bikefit.camera import FrameHandler
 from bikefit.errors import CameraError
-from bikefit.live import AngleWindow, LiveFrame, LiveTracking, Meter, RollingAngles, angle_lines
+from bikefit.live import (
+    LINE_UP_COLOUR,
+    AngleWindow,
+    LineUp,
+    LiveFrame,
+    LiveTracking,
+    Meter,
+    RollingAngles,
+    angle_lines,
+    draw_line_up,
+)
 from bikefit.live_view import LiveView
 from bikefit.recorder import Recorded, RecordingDone
 from bikefit.tracking import Joint, Landmark, Pose, Side, Tracker, TrackerInfo
@@ -429,3 +441,70 @@ def test_closing_while_the_camera_starts_stops_it(qapp: QApplication) -> None:
     release.set()
 
     wait_for(lambda: made[0].stopped.is_set())
+
+
+def line_up(frame_size: tuple[int, int] | None) -> Calibration:
+    points = {point: (100.0 + 100 * i, 600.0) for i, point in enumerate(Point)}
+    points[Point.BB] = (1000.0, 800.0)
+    return Calibration(points, wheelbase_mm=1000, frame_s=0.0, frame_size=frame_size)
+
+
+def test_the_line_up_is_scaled_from_the_frame_it_was_clicked_on() -> None:  # AC-12 amendment
+    image = np.zeros((720, 960, 3), dtype=np.uint8)
+
+    draw_line_up(image, line_up((1920, 1440)))
+
+    assert image[400, 500].tolist() == list(LINE_UP_COLOUR)  # the BB, at half size
+    assert image[800 // 2 - 40, 500].tolist() == [0, 0, 0]  # a point, not a blot
+    assert image[300, 50].tolist() == list(LINE_UP_COLOUR)  # rear axle (100, 600) at half size
+
+
+def test_a_line_up_from_before_frame_sizes_is_drawn_as_clicked() -> None:  # AC-12 amendment
+    image = np.zeros((1440, 1920, 3), dtype=np.uint8)
+
+    draw_line_up(image, line_up(None))
+
+    assert image[800, 1000].tolist() == list(LINE_UP_COLOUR)
+
+
+def tracked(reference: Calibration | None) -> MatLike:
+    """The one frame a tracking thread shows, drawn with `reference` as its line-up."""
+    tracker = GatedTracker()
+    tracker.gate.release()
+    shown: list[LiveFrame] = []
+    errors: list[Exception] = []
+    tracking = LiveTracking(tracker, shown.append, errors.append, reference)
+    tracking.start()
+    tracking.offer(frame(0), 1.0)
+    wait_for(lambda: len(shown) == 1)
+    tracking.stop()
+    assert errors == []
+    return shown[0].image
+
+
+def test_tracked_frames_carry_the_line_up_only_when_there_is_one() -> None:  # FR-12 amendment
+    assert tracked(line_up((1920, 1440)))[800, 1000].tolist() == list(LINE_UP_COLOUR)
+    assert tracked(None)[800, 1000].tolist() == [0, 0, 0]
+
+
+@pytest.mark.parametrize(
+    ("distance", "named"),
+    [(1930.0, ", with the camera 1930 mm from the bike."), (None, " test. Move")],
+)
+def test_the_line_up_names_its_test_and_camera_distance(distance: float | None, named: str) -> None:
+    reference = LineUp(line_up(None), datetime(2026, 12, 16, 11, 22, tzinfo=UTC), distance)
+
+    assert reference.note.startswith("Green: the points clicked for your 2026-12-16 11:22 test")
+    assert named in reference.note
+    assert reference.note.endswith("sit on them.")
+
+
+def test_the_live_view_names_its_line_up(qapp: QApplication) -> None:
+    reference = LineUp(line_up(None), datetime(2026, 12, 16, 11, 22, tzinfo=UTC), 1930.0)
+
+    with_line_up = LiveView(Side.LEFT, line_up=reference)
+    without = LiveView(Side.LEFT)
+
+    assert with_line_up.line_up_note.text() == reference.note
+    assert not with_line_up.line_up_note.isHidden()
+    assert without.line_up_note.isHidden()

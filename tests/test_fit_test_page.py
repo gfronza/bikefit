@@ -1701,6 +1701,7 @@ def test_live_view_tracks_the_bikes_filmed_side(
     assert sides == [Side.RIGHT]
     assert not page.live_button.isEnabled()  # one camera user at a time
     (view,) = [w for w in QApplication.topLevelWidgets() if isinstance(w, LiveView)]
+    assert view.line_up_note.isHidden()  # the bike has no test to line up with
     view.close()
     deadline = time.monotonic() + 10
     while not page.live_button.isEnabled():
@@ -1767,6 +1768,8 @@ def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
     assert not page.import_button.isEnabled()
     view = guided_view()
     assert view.step.text().startswith("Step 1 of 3: get off the bike")
+    assert "green" not in view.step.text()  # no earlier test to line up with
+    assert view.line_up_note.isHidden()
     wait_for(view.action.isEnabled)  # once the camera runs
     view.action.click()
     wait_for(lambda: bool(fakes.clicked_frames))
@@ -1793,6 +1796,7 @@ def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
     ((_, test),) = storage.load_tests(bike_id).items()
     assert test.setup.test_power_w == 180
     assert test.calibration.points == CLICKS
+    assert test.calibration.frame_size == (1920, 1440)
     assert -2 < test.calibration.frame_s < 0  # the still came just before the capture
     assert page.calibration_label.text().startswith(
         "Calibrated on a still taken before the capture: "
@@ -1811,7 +1815,19 @@ def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
     assert len(storage.load_tests(bike_id)) == 2
     page.guided_button.click()
     assert guides == [page]  # not again for a bike with tests
-    guided_view().close()
+    view = guided_view()
+    # FR-12 amendment: lined up with the latest test, here the one analyzed again.
+    assert "line it up with the green points" in view.step.text()
+    assert view.line_up_note.text().startswith(
+        "Green: the points clicked for your 2026-12-14 09:30 test"
+    )
+    wait_for(view.action.isEnabled)
+    view.action.click()
+    wait_for(lambda: len(fakes.clicked_frames) == 2)
+    # The still to calibrate on is the camera's own frame, without the line-up.
+    still = fakes.clicked_frames[1]
+    assert (still[:, :, 1:] == 0).all() and (still[1:, :, 0] == 255).all()
+    view.close()
 
 
 def test_a_guided_test_needs_the_standard_power_and_a_wheelbase(
@@ -2022,3 +2038,38 @@ def test_a_guided_recording_no_test_kept_is_cleared_away(
     leftover.write_bytes(b"from a session that quit mid-analysis")
     guided_page(storage, data_dir, fakes, [], [])
     assert not leftover.exists()
+
+
+def test_the_live_view_lines_up_with_the_bikes_latest_test(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-12 amendment
+    stored(storage, data_dir / "clips", "old.mov", days_ago=2)
+    latest = stored(storage, data_dir / "clips", "new.mov")
+    storage.correct_setup(latest, Setup(180, camera_distance_mm=1930.0))
+    cameras: list[FakeCamera] = []
+    page = guided_page(storage, data_dir, fakes, cameras, [])
+
+    page.live_button.click()
+
+    (view,) = [w for w in QApplication.topLevelWidgets() if isinstance(w, LiveView)]
+    assert view.line_up_note.text().startswith(
+        "Green: the points clicked for your 2026-12-14 09:30 test, with the camera 1930 mm"
+    )
+    view.close()
+    wait_for(page.live_button.isEnabled)
+
+
+def test_a_calibration_keeps_the_imported_frames_size(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-12 amendment
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.setup_fields.test_power_w.setValue(180)
+    imported_and_calibrated(page)
+    page.analyze_button.click()
+    wait_idle(page)
+
+    assert fakes.clip is not None
+    clip = read_clip(fakes.clip)
+    ((_, test),) = storage.load_tests(bike_id).items()
+    assert test.calibration.frame_size == (clip.width, clip.height)

@@ -6,10 +6,12 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 
 import cv2
 from cv2.typing import MatLike
 
+from bikefit.calibration import Calibration, Point
 from bikefit.metrics import facing, interior_angle, torso_angle
 from bikefit.tracking import Joint, Pose, Tracker
 
@@ -39,6 +41,30 @@ class RollingAngles:
     hip_closed_deg: float | None
     torso_deg: float | None
     """Against the image horizontal: live view has no calibration."""
+
+
+@dataclass(frozen=True, slots=True)
+class LineUp:
+    """The bike's latest test's clicks, to put the camera back where it was (FR-12 amendment)."""
+
+    calibration: Calibration
+    tested_at: datetime
+    camera_distance_mm: float | None
+
+    @property
+    def note(self) -> str:
+        distance = (
+            ""
+            if self.camera_distance_mm is None
+            else f", with the camera {self.camera_distance_mm:g} mm from the bike"
+        )
+        return (
+            f"Green: the points clicked for your {self.tested_at:%Y-%m-%d %H:%M} test{distance}. "
+            "Move the camera until the axles, BB, saddle and hood tip sit on them."
+        )
+
+
+LINE_UP_COLOUR = (0, 200, 0)  # BGR green: apart from the skeleton's yellow and red
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,8 +110,10 @@ class LiveTracking:
         tracker: Tracker,
         on_frame: Callable[[LiveFrame], None],
         on_error: Callable[[Exception], None],
+        line_up: Calibration | None = None,
     ) -> None:
         self._tracker = tracker
+        self._line_up = line_up
         self._on_frame = on_frame
         self._on_error = on_error
         self._window = AngleWindow()
@@ -132,6 +160,8 @@ class LiveTracking:
         self._last_ms = max(self._last_ms + 1, round(captured_s * 1000))
         pose = self._tracker.track(frame, self._last_ms / 1000)
         angles = self._window.add(pose, captured_s)
+        if self._line_up is not None:
+            draw_line_up(frame, self._line_up)
         draw(frame, pose, angles)
         return LiveFrame(frame, pose, angles, captured_s)
 
@@ -156,6 +186,23 @@ def draw(image: MatLike, pose: Pose | None, angles: RollingAngles) -> None:
                 image, text, at, cv2.FONT_HERSHEY_SIMPLEX, 1.2 * scale, colour,
                 max(1, round(thickness * scale)), cv2.LINE_AA,
             )  # fmt: skip
+
+
+def draw_line_up(image: MatLike, calibration: Calibration) -> None:
+    """The clicked points and axle line, scaled from the frame they were clicked on."""
+    height, width = image.shape[:2]
+    clicked_width, clicked_height = calibration.frame_size or (width, height)
+
+    def at(point: Point) -> tuple[int, int]:
+        x, y = calibration.points[point]
+        return round(x * width / clicked_width), round(y * height / clicked_height)
+
+    scale = width / 1920
+    thickness = max(1, round(3 * scale))
+    cv2.line(image, at(Point.REAR_AXLE), at(Point.FRONT_AXLE), LINE_UP_COLOUR, thickness)
+    for point in Point:
+        cv2.circle(image, at(point), max(4, round(16 * scale)), LINE_UP_COLOUR, thickness)
+        cv2.circle(image, at(point), max(1, round(3 * scale)), LINE_UP_COLOUR, -1)
 
 
 def angle_lines(angles: RollingAngles) -> list[str]:

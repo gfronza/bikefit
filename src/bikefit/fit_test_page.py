@@ -53,6 +53,7 @@ from bikefit.guide_widgets import (
     with_help,
 )
 from bikefit.guided_view import GuidedCapture, GuidedTest
+from bikefit.live import LineUp
 from bikefit.live_view import CameraFactory, LiveView
 from bikefit.mediapipe_tracker import MediaPipeTracker
 from bikefit.presets import Preset, load_preset
@@ -264,7 +265,10 @@ class FitTestPage(QWidget):
             if (points := self._click(frame)) is None:
                 self.status.setText("Calibration closed before saving; nothing changed.")
                 return
-            self._calibration = Calibration(points, wheelbase_mm, frame_s)
+            height, width = frame.shape[:2]
+            self._calibration = Calibration(
+                points, wheelbase_mm, frame_s, frame_size=(width, height)
+            )
         except BikefitError as err:
             self._drop_calibration()
             self.status.setText(f"Not calibrated: {err}.")
@@ -557,6 +561,7 @@ class FitTestPage(QWidget):
             self._click,
             self._make_camera,
             self._track_with,
+            self._line_up(bike_id),
         )
         view.captured.connect(self._guided_captured)
         self._open_live(view)
@@ -580,7 +585,14 @@ class FitTestPage(QWidget):
         bike_id = self.bike.currentData()
         assert bike_id is not None, "the button needs a bike"
         side = self._storage.load_bikes()[bike_id].side
-        self._open_live(LiveView(side, self._make_camera, self._track_with))
+        self._open_live(LiveView(side, self._make_camera, self._track_with, self._line_up(bike_id)))
+
+    def _line_up(self, bike_id: int) -> LineUp | None:
+        """FR-12 amendment: the bike's latest test, to put the camera back where it was."""
+        if not (tests := self._storage.load_tests(bike_id)):
+            return None
+        latest = tests[max(tests)]
+        return LineUp(latest.calibration, latest.created_at, latest.setup.camera_distance_mm)
 
     def _open_live(self, view: LiveView) -> None:
         self._live = view

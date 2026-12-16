@@ -220,3 +220,15 @@ def test_an_unknown_bar_point_is_a_damaged_calibration(tmp_path: Path) -> None:
 
     with pytest.raises(CalibrationError, match="not a usable calibration"):
         load_calibration(path)
+
+
+def test_a_calibration_keeps_the_size_of_the_frame_it_was_clicked_on(tmp_path: Path) -> None:
+    path = tmp_path / "ride.calibration.json"
+    calibration = Calibration(BIKE, wheelbase_mm=1000.0, frame_s=0.0, frame_size=(1920, 1440))
+
+    save_calibration(calibration, path)
+
+    assert load_calibration(path).frame_size == (1920, 1440)
+    # Older calibrations don't record it.
+    legacy = json.loads(calibration_to_json(Calibration(BIKE, wheelbase_mm=1000.0, frame_s=0.0)))
+    assert "frame_size" not in legacy

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
 from bikefit.camera import ContinuityCamera, FrameHandler
 from bikefit.errors import BikefitError
 from bikefit.fit_test import TrackerFactory
-from bikefit.live import LiveFrame, LiveTracking, Meter
+from bikefit.live import LineUp, LiveFrame, LiveTracking, Meter
 from bikefit.mediapipe_tracker import MediaPipeTracker
 from bikefit.recorder import RecordingDone
 from bikefit.tracking import Side
@@ -50,9 +50,11 @@ class LiveView(QWidget):
         side: Side,
         make_camera: CameraFactory = ContinuityCamera,
         track_with: TrackerFactory = MediaPipeTracker,
+        line_up: LineUp | None = None,
     ) -> None:
         super().__init__()
         self.setWindowTitle("BikeFit live view")
+        self._line_up = line_up
         self.resize(1280, 760)
         self._side = side
         self._make_camera = make_camera
@@ -73,8 +75,12 @@ class LiveView(QWidget):
         self.picture.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.picture.setMinimumSize(320, 180)
         self.status = QLabel()
+        self.line_up_note = QLabel("" if line_up is None else line_up.note)
+        self.line_up_note.setWordWrap(True)
+        self.line_up_note.setVisible(line_up is not None)
         layout = QVBoxLayout(self)
         layout.addWidget(self.picture, stretch=1)
+        layout.addWidget(self.line_up_note)
         layout.addWidget(self.status)
         self._frame_ready.connect(self._show, Qt.ConnectionType.QueuedConnection)
         self._failed.connect(self._fail)
@@ -93,7 +99,12 @@ class LiveView(QWidget):
     def _start(self) -> None:
         try:
             tracker = self._stack.enter_context(self._track_with(self._side))
-            tracking = LiveTracking(tracker, self._deliver, self._tracking_failed)
+            tracking = LiveTracking(
+                tracker,
+                self._deliver,
+                self._tracking_failed,
+                None if self._line_up is None else self._line_up.calibration,
+            )
             tracking.start()
             self._stack.callback(tracking.stop)
 
