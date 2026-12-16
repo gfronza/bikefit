@@ -231,6 +231,11 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
     other metrics. A test without crank length or camera distance has no KOPS offset, and its
     report says which is missing. No shipped preset has a KOPS range yet, so it is reported
     without a classification until the rider adds one to a preset.
+    - Amended 2026-12-15: when some strokes have no KOPS offset, the report says how many it
+      covers, and calls its median low-confidence under 15 (FR-21). A camera distance no more
+      than L also gives no KOPS offset, and the report asks for one above L in mm. Reason: a
+      median from a few strokes read as one from every stroke, and a distance typed in cm put
+      the knee behind the camera.
 - **FR-19:** The system shall ignore landmark samples whose confidence is below a threshold
   (configurable, default 0.5). It shall drop a stroke when any landmark a metric needs is ignored
   in more than 10% of that stroke's frames.
