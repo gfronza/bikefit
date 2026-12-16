@@ -96,6 +96,8 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   - discipline
   - flexibility notes
   - injury notes
+  - Amended 2026-12-15: also hip width (mm), optional: straight across the widest part of the
+    hips. It sets the body-plane offset of FR-11.
 - **FR-2:** The system shall store any number of bikes, each with:
   - a name
   - a filmed side (left or right)
@@ -139,6 +141,9 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
     until the test is re-analyzed (FR-38). Explanations, re-analyses and the next test's
     prefill (FR-6) use the corrected values. Reason: on the rider's first real tests, notes
     carried forward unchanged, so the record didn't say what had changed.
+  - Amended 2026-12-15: the manual fields also include camera distance D (mm), optional, as
+    FR-11 defines it. It belongs to the capture, not the rider's position, so it never counts
+    as a setup change (FR-27).
     - Amended 2026-12-15: recommendations regenerated after a correction (FR-34) also use the
       corrected values, while the report's setup section keeps the old ones until a
       re-analysis. A test whose clip is deleted keeps them for good.
@@ -173,6 +178,11 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   (D − L) / D times the bike-plane scale, where:
   - D is the camera-to-bike-plane distance the user enters
   - L is the body-plane offset (configurable, default 120 mm)
+  - Amended 2026-12-15: L is half the hip width in the rider profile (FR-1), or 120 mm when
+    that is blank. Each point is placed by its own offset from the image centre: body
+    landmarks at the body scale, bike points such as the BB at the bike-plane scale. Reason:
+    scaling the knee-to-BB difference by one factor is off by the BB's distance from the
+    image centre times L / D, about 12 mm when the BB sits 300 mm off-centre.
 
 ### Capture
 
@@ -216,6 +226,11 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
     filtered angle.
 - **FR-18:** The system shall compute the KOPS offset at 3 o'clock, placing the pedal spindle at
   the BB centre plus the crank length horizontally forward.
+  - Amended 2026-12-15: it is computed per stroke and summarized like the angles, in mm. A
+    stroke whose knee is unsure at its 3 o'clock frame has no KOPS offset but is kept for the
+    other metrics. A test without crank length or camera distance has no KOPS offset, and its
+    report says which is missing. No shipped preset has a KOPS range yet, so it is reported
+    without a classification until the rider adds one to a preset.
 - **FR-19:** The system shall ignore landmark samples whose confidence is below a threshold
   (configurable, default 0.5). It shall drop a stroke when any landmark a metric needs is ignored
   in more than 10% of that stroke's frames.
@@ -515,6 +530,8 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   setback are within 5 mm of tape-measure values.
 - **AC-11:** Given D = 3000 mm and L = 120 mm, then the body scale equals 0.96 × the bike-plane
   scale.
+  - Amended 2026-12-15: given a hip width of 300 mm, then L = 150 mm and, at D = 3000 mm, the
+    body scale is 0.950 × the bike-plane scale. Given no hip width, L = 120 mm.
 
 ### Capture
 - **AC-12:** Given a connected Continuity Camera at 1080p, when live view runs for 60 s, then the
@@ -542,6 +559,9 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   FR-17 metric equals its hand-computed value within 0.5°.
 - **AC-18:** Given a BB position, crank length 172.5 mm, a known scale, and a knee landmark 20 mm
   ahead of the spindle at 3 o'clock, then the KOPS offset is +20 ± 1 mm.
+  - Amended 2026-12-15: the BB sits off the image centre in this fixture, so a single scale on
+    the knee-to-BB difference fails it. Given no camera distance, the report says the KOPS
+    offset needs one.
 - **AC-19:** Given a track where knee confidence is below 0.5 in 15% of stroke 7's frames, then
   stroke 7 is dropped. At 5%, it is kept.
 - **AC-20:** Given 30 detected strokes of which 6 are dropped, then the quality score is 80% and
@@ -705,6 +725,8 @@ NFR-5 (scale) is a statement of scope and has no test.
 
 1. **Body-plane offset L.** Is a fixed 120 mm default good enough, or should it come from the
    rider profile (e.g. half the hip width)? It affects only the KOPS offset.
+   - Amended 2026-12-15: answered: half the hip width from the profile, 120 mm when it's
+     blank (FR-1, FR-11).
 2. **Analysis throughput.** Can MediaPipe's heavy model meet NFR-2 at 240 fps on your Mac? If not,
    is analyzing every second frame of a 240 fps clip acceptable?
    - Amended 2026-12-13: answered: yes. Analyze every frame with the heavy model on the CPU
