@@ -57,9 +57,10 @@ from bikefit.live_view import CameraFactory, LiveView
 from bikefit.mediapipe_tracker import MediaPipeTracker
 from bikefit.presets import Preset, load_preset
 from bikefit.recommendations import Recommendations
-from bikefit.report import complete_report
+from bikefit.report import complete_report, key_frames
 from bikefit.setup_fields import SetupCorrection, SetupFields, guided
 from bikefit.setup_snapshot import Setup
+from bikefit.side_by_side import MAX_TESTS, Column, render_side_by_side
 from bikefit.storage import Storage
 from bikefit.trends import render_trends
 from bikefit.video import Clip, frame_at, read_clip
@@ -151,6 +152,9 @@ class FitTestPage(QWidget):
         self.claude_status.setWordWrap(True)
         self.tests = QListWidget()
         self.report_button = QPushButton("View report")
+        self.report_button.setToolTip(
+            f"Select one test for its report, or up to {MAX_TESTS} to compare side by side."
+        )
         self.trends_button = QPushButton("View trends")
         self.reanalyze_button = QPushButton("Re-analyze")
         self.regenerate_button = QPushButton("Regenerate recommendations")
@@ -599,12 +603,36 @@ class FitTestPage(QWidget):
         return self._summary(bike_id, max(earlier))
 
     def view_report(self) -> None:
-        item = self._selected_test()
-        assert item is not None, "the button needs a test"
-        test_id = item.data(Qt.ItemDataRole.UserRole)
-        record = self._storage.latest_analysis(test_id)
+        """One test's report, or 2 to 3 tests side by side (FR-26 amendment)."""
+        selected = sorted(
+            item.data(Qt.ItemDataRole.UserRole) for item in self.tests.selectedItems()
+        )
+        assert 1 <= len(selected) <= MAX_TESTS, "the button needs 1 to 3 tests"
+        if len(selected) == 1:
+            record = self._storage.latest_analysis(selected[0])
+            self._open_page(
+                f"test-{selected[0]}.html",
+                complete_report(record.report_html, record.recommendations),
+            )
+            return
+        bike_id = self.bike.currentData()
+        columns = [
+            Column(
+                self._summary(bike_id, test_id),
+                key_frames(self._storage.latest_analysis(test_id).report_html),
+            )
+            for test_id in selected
+        ]
+        preset_name = self._storage.load_bikes()[bike_id].preset
+        self.status.clear()
+        try:
+            preset: Preset | None = load_preset(self._data_dir / "presets", preset_name)
+        except PresetError as err:
+            preset = None
+            self.status.setText(f"Side by side opened without target ranges: {err}.")
         self._open_page(
-            f"test-{test_id}.html", complete_report(record.report_html, record.recommendations)
+            f"side-by-side-{'-'.join(map(str, selected))}.html",
+            render_side_by_side(self.bike.currentText(), columns, preset),
         )
 
     def correct_setup(self) -> None:
@@ -844,7 +872,7 @@ class FitTestPage(QWidget):
         self.analyze_button.setEnabled(
             idle and has_bike and self._clip is not None and self._calibration is not None
         )
-        self.report_button.setEnabled(self._selected_test() is not None)
+        self.report_button.setEnabled(1 <= len(self.tests.selectedItems()) <= MAX_TESTS)
         self.trends_button.setEnabled(self.tests.count() > 0)
         item = self._selected_test()
         has_clip = item is not None and bool(item.data(_HAS_CLIP_ROLE))

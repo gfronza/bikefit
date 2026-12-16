@@ -76,11 +76,14 @@ def multiple_changes_warning(
     )
 
 
-def power_mismatch_warning(before: Setup, after: Setup) -> str | None:
-    """FR-22.b: angles change with effort, so tests at different powers don't compare."""
+def power_mismatch_warning(
+    before: Setup, after: Setup, reference: str = "the previous test"
+) -> str | None:
+    """FR-22.b: angles change with effort, so tests at different powers don't compare.
+    `reference` names the test `before` came from."""
     if abs(after.test_power_w - before.test_power_w) <= MAX_POWER_DIFFERENCE_W:
         return None
     return (
-        f"Test power differs from the previous test ({before.test_power_w} W, now "
+        f"Test power differs from {reference} ({before.test_power_w} W, now "
         f"{after.test_power_w} W); joint angles change with effort, so compare with care."
     )

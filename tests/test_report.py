@@ -9,7 +9,7 @@ from bikefit.calibration import Calibration, Point
 from bikefit.metrics import Metric
 from bikefit.presets import Preset, Range
 from bikefit.profile import Discipline, Profile
-from bikefit.report import render_report
+from bikefit.report import key_frames, render_report
 from bikefit.setup_snapshot import Setup
 from bikefit.strokes import Stroke
 from bikefit.tracking import Joint, Landmark, TrackerInfo
@@ -68,6 +68,8 @@ def test_report_records_tracker_and_tracking_coverage() -> None:
     assert "<figcaption>3 o&#x27;clock, 0.75 s</figcaption>" in html
     assert "<figcaption>0.00 s</figcaption>" in html
     assert "<figcaption>1.00 s</figcaption>" in html
+    # The key positions read back, and not the sample frames.
+    assert key_frames(html) == analysis.key_frames
 
 
 def strokes_analysis(detected: int, usable: int) -> Analysis:

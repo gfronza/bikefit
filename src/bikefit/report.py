@@ -1,8 +1,9 @@
 import base64
+import re
 from collections.abc import Sequence
-from html import escape
+from html import escape, unescape
 
-from bikefit.analysis import MIN_USABLE_STROKES, Analysis
+from bikefit.analysis import MIN_USABLE_STROKES, Analysis, KeyFrame
 from bikefit.bar_position import BarPosition, Cockpit, bar_position
 from bikefit.calibration import BikeMeasurements, Calibration
 from bikefit.comparison import (
@@ -23,6 +24,11 @@ from bikefit.video import Clip
 
 # Where Claude's recommendations go: they can arrive after the report, without the clip.
 RECOMMENDATIONS_SLOT = "<!-- recommendations -->"
+KEY_POSITIONS = "<h2>Key positions</h2>"
+# A figure as `figure` writes it, with a key frame's "label, 1.23 s" caption.
+_KEY_FIGURE = re.compile(
+    r'<figure><img alt="([^"]*), ([0-9.]+) s" src="data:image/jpeg;base64,([^"]*)">'
+)
 
 
 def render_report(
@@ -85,11 +91,11 @@ def render_report(
         else _comparison_section(analysis, setup, calibration.measurements, previous)
     )
     key_figures = "\n".join(
-        _figure(f"{frame.label}, {frame.timestamp_s:.2f} s", frame.jpeg)
+        figure(f"{frame.label}, {frame.timestamp_s:.2f} s", frame.jpeg)
         for frame in analysis.key_frames
     )
     figures = "\n".join(
-        _figure(f"{sample.timestamp_s:.2f} s", sample.jpeg) for sample in analysis.samples
+        figure(f"{sample.timestamp_s:.2f} s", sample.jpeg) for sample in analysis.samples
     )
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -120,13 +126,22 @@ img {{ width: 100%; }}
 {snapshot}
 {comparison}
 {RECOMMENDATIONS_SLOT}
-<h2>Key positions</h2>
+{KEY_POSITIONS}
 {key_figures}
 <h2>Sample frames</h2>
 {figures}
 </body>
 </html>
 """
+
+
+def key_frames(report_html: str) -> tuple[KeyFrame, ...]:
+    """A stored report's BDC, TDC and 3 o'clock pictures: only reports keep them."""
+    section = report_html.partition(KEY_POSITIONS)[2].partition("<h2>Sample frames</h2>")[0]
+    return tuple(
+        KeyFrame(unescape(label), float(time_s), base64.b64decode(jpeg))
+        for label, time_s, jpeg in _KEY_FIGURE.findall(section)
+    )
 
 
 def complete_report(report_html: str, recommendations: Recommendations | None) -> str:
@@ -231,7 +246,7 @@ def _option_row(
 def _setup_section(setup: Setup) -> str:
     """FR-5: what the rider typed in for this test."""
     rows = "\n".join(
-        _row(label, _setup_value(getattr(setup, name), unit))
+        _row(label, setup_value(getattr(setup, name), unit))
         for name, (label, unit) in SETUP_FIELDS.items()
     )
     return f"<h2>Setup</h2>\n<table>\n{rows}\n</table>"
@@ -264,9 +279,9 @@ def _comparison_section(
         + "\n".join(
             _row(
                 label,
-                _setup_value(getattr(previous.setup, name), unit),
-                _setup_value(getattr(setup, name), unit),
-                _setup_change(getattr(previous.setup, name), getattr(setup, name), unit),
+                setup_value(getattr(previous.setup, name), unit),
+                setup_value(getattr(setup, name), unit),
+                setup_change(getattr(previous.setup, name), getattr(setup, name), unit),
             )
             for name, (label, unit) in SETUP_FIELDS.items()
         )
@@ -279,9 +294,9 @@ def _comparison_section(
     metric_rows = "\n".join(
         _row(
             metric.value,
-            _median(metric, previous.metrics.get(metric), bool(previous.metrics)),
-            _median(metric, medians.get(metric), bool(medians)),
-            _median_change(metric, previous.metrics.get(metric), medians.get(metric)),
+            median_text(metric, previous.metrics.get(metric), bool(previous.metrics)),
+            median_text(metric, medians.get(metric), bool(medians)),
+            median_change(metric, previous.metrics.get(metric), medians.get(metric)),
         )
         for metric in Metric
     )
@@ -300,13 +315,13 @@ def _row(*cells: str) -> str:
     return "<tr>" + "".join(f"<td>{escape(cell)}</td>" for cell in cells) + "</tr>"
 
 
-def _setup_value(value: float | str | None, unit: str) -> str:
+def setup_value(value: float | str | None, unit: str) -> str:
     if value is None or value == "":
         return "not recorded"
     return f"{value:g} {unit}" if isinstance(value, int | float) else value
 
 
-def _setup_change(before: float | str | None, after: float | str | None, unit: str) -> str:
+def setup_change(before: float | str | None, after: float | str | None, unit: str) -> str:
     if before == after:
         return "no change"
     if isinstance(before, int | float) and isinstance(after, int | float):
@@ -314,14 +329,14 @@ def _setup_change(before: float | str | None, after: float | str | None, unit: s
     return "changed"
 
 
-def _median(metric: Metric, summary: Summary | float | None, any_strokes: bool) -> str:
+def median_text(metric: Metric, summary: Summary | float | None, any_strokes: bool) -> str:
     value = summary.median if isinstance(summary, Summary) else summary
     if value is None:
         return "not measured" if any_strokes else "no usable strokes"
     return metric.shown(value)
 
 
-def _median_change(metric: Metric, before: Summary | None, after: float | None) -> str:
+def median_change(metric: Metric, before: Summary | None, after: float | None) -> str:
     if before is None or after is None:
         return ""
     # From the medians as shown, so the change matches the two numbers beside it.
@@ -383,7 +398,7 @@ def _target_cells(metric: Metric, median: float, preset: Preset | None) -> str:
     return f"<td>{target.low:g}&ndash;{target.high:g}{metric.suffix}</td><td>{verdict.value}</td>"
 
 
-def _figure(caption: str, jpeg: bytes) -> str:
+def figure(caption: str, jpeg: bytes) -> str:
     return (
         f'<figure><img alt="{escape(caption)}" '
         f'src="data:image/jpeg;base64,{base64.b64encode(jpeg).decode()}">'

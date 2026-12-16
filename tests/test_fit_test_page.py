@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import re
 import shutil
@@ -41,7 +42,7 @@ from bikefit.metrics import Metric, Summary
 from bikefit.presets import install_presets
 from bikefit.profile import Discipline, Profile
 from bikefit.recommendations import Recommendations
-from bikefit.report import complete_report
+from bikefit.report import complete_report, figure
 from bikefit.setup_fields import MEASUREMENTS, SetupCorrection
 from bikefit.setup_snapshot import Setup
 from bikefit.storage import Storage
@@ -1426,10 +1427,7 @@ def three_tests(storage: Storage) -> None:
 
 
 def single_test_buttons(page: FitTestPage) -> list[bool]:
-    return [
-        button.isEnabled()
-        for button in (page.report_button, page.regenerate_button, page.reanalyze_button)
-    ]
+    return [button.isEnabled() for button in (page.regenerate_button, page.reanalyze_button)]
 
 
 def test_single_test_actions_need_exactly_one_selected_test(
@@ -1441,15 +1439,60 @@ def test_single_test_actions_need_exactly_one_selected_test(
     assert page.report_button.isEnabled() and page.regenerate_button.isEnabled()
 
     page.tests.item(0).setSelected(True)
-    assert single_test_buttons(page) == [False, False, False]
+    assert single_test_buttons(page) == [False, False]
     assert page.explain_button.isEnabled()
     page.tests.item(1).setSelected(True)
     assert not page.explain_button.isEnabled()  # three tests aren't a pair
     for row in range(3):
         page.tests.item(row).setSelected(False)  # a ⌘-click deselect leaves a current row
     assert page.tests.currentItem() is not None
-    assert single_test_buttons(page) == [False, False, False]
+    assert single_test_buttons(page) == [False, False]
     assert not page.explain_button.isEnabled()
+    assert not page.report_button.isEnabled()
+
+
+def test_view_report_puts_up_to_3_selected_tests_side_by_side(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-26 amendment, AC-26
+    three_tests(storage)
+    for test_id in (1, 3):
+        pictured = dataclasses.replace(
+            storage.latest_analysis(test_id),
+            report_html=f"<h2>Key positions</h2>\n{figure(f'BDC, {test_id}.00 s', b'bdc')}\n",
+        )
+        storage.add_analysis(test_id, pictured)
+    page = page_for(storage, data_dir, fakes)
+    for row in range(3):
+        page.tests.item(row).setSelected(True)
+
+    page.report_button.click()
+
+    (url,) = fakes.opened
+    path = Path(url.toLocalFile())
+    assert path == data_dir / "reports" / "side-by-side-1-2-3.html"
+    html = path.read_text(encoding="utf-8")
+    assert "<title>Terravox Evo: tests side by side</title>" in html
+    assert "<th>2026-12-14 09:30</th><th>2026-12-15 09:30</th><th>2026-12-16 09:30</th>" in html
+    assert "Targets are from the gravel preset." in html
+    # Each column has its own test's pictures, read from its stored report.
+    for test_id in (1, 3):
+        assert f"<figcaption>BDC, {test_id}.00 s</figcaption>" in html
+    assert "<tr><th>BDC</th><td><figure>" in html and "</figure></td><td>no picture</td>" in html
+
+    # A preset the rider broke by hand still lets the page open, without targets.
+    (data_dir / "presets" / "gravel.yaml").write_text("ranges: [", encoding="utf-8")
+    page.report_button.click()
+    assert "Targets are from" not in path.read_text(encoding="utf-8")
+    assert page.status.text().startswith("Side by side opened without target ranges: ")
+
+    storage.add_test(
+        FitTest(1, NOW + timedelta(days=3), "A.MOV", None, Setup(180), CALIBRATION), record()
+    )
+    page = page_for(storage, data_dir, fakes)
+    for row in range(4):
+        page.tests.item(row).setSelected(True)
+    assert not page.report_button.isEnabled()  # at most 3 fit on screen
+    assert "up to 3 to compare side by side" in page.report_button.toolTip()
 
 
 def test_an_unusable_explanation_is_still_recorded_and_the_page_locked_meanwhile(
