@@ -205,6 +205,11 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
     still calibrated from its own clicks. Reason: between the rider's 2026-12-15 and
     2026-12-16 tests the camera moved, and knee angle at BDC read 4.4° lower at the same
     saddle height.
+  - Amended 2026-12-16: the line-up comes from the bike's latest test whose frame has the live
+    feed's shape (4:3); a test filmed in another shape, such as an imported 16:9 clip, is
+    skipped. Reason: a 16:9 clip is a crop of the sensor by an amount that depends on the
+    camera mode, so its points can't be placed on the 4:3 feed without guessing, and stretched
+    points can't be lined up at all.
 - **FR-13:** The system shall run a guided test sequence:
   1. calibration
   2. a warm-up timer (default 120 s)
@@ -226,6 +231,10 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
     like: the same tracker, and a camera lined up as before (FR-12 amendment). Reason: two runs
     at one setup differed by 11.5 mm in KOPS and 22° at the elbow, because the rider sat
     further back and held the bar differently.
+  - Amended 2026-12-16: the cues name their reference as the last guided test, since tests
+    from imported clips have no position. A seat or hands position the reference has but the
+    last 3 s lack is reported as not tracked yet, rather than left out. Reason: a missing line
+    read as a match.
 - **FR-14:** The system shall import a video file (MOV or MP4, H.264 or HEVC, up to 240 fps) as a
   test capture, and use the file's native frame rate.
   - Amended 2026-12-11: the native frame rate is the capture clock's rate: one tick is the median
