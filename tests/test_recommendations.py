@@ -482,15 +482,17 @@ def test_claude_reads_medians_combined_over_same_setup_tests() -> None:  # FR-29
         "iqr": 3.2,
         "this_test_median": 154.4,
         "range_over_tests": [149.4, 156.0],
+        "tests_combined": 3,
         "target": [145, 155],
         "versus_target": "within",
     }
     # Earlier tests without a KOPS offset leave it as this test's own.
-    assert (kops["median"], kops["this_test_median"], kops["range_over_tests"]) == (
-        -28.0,
-        -28.0,
-        [-28.0, -28.0],
-    )
+    assert (
+        kops["median"],
+        kops["this_test_median"],
+        kops["range_over_tests"],
+        kops["tests_combined"],
+    ) == (-28.0, -28.0, [-28.0, -28.0], 1)
 
 
 def test_the_combined_median_decides_the_classification() -> None:  # FR-29 amendment

@@ -52,9 +52,11 @@ class Combined:
     """A metric's medians over tests at one setup (FR-26 amendment)."""
 
     median: float
-    """The median of the tests' medians."""
+    """The median of the tests' medians, to 0.1 as reports show it."""
     low: float
     high: float
+    tests: int
+    """How many tests measured the metric, this one included."""
 
 
 def measured_change(name: str, before: BikeMeasurements, after: BikeMeasurements) -> int | None:
@@ -142,5 +144,8 @@ def combine(
     for metric, median in medians.items():
         shown = [round(t.metrics[metric].median, 1) for t in run if metric in t.metrics]
         shown.append(round(median, 1))
-        combined[metric] = Combined(statistics.median(shown), min(shown), max(shown))
+        # Rounded so the report and Claude classify the same value: two tests give midpoints.
+        combined[metric] = Combined(
+            round(statistics.median(shown), 1), min(shown), max(shown), len(shown)
+        )
     return combined

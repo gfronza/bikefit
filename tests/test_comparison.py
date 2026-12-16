@@ -239,6 +239,8 @@ def test_the_same_setup_run_compares_each_test_with_this_one() -> None:
         ({"camera_distance_mm": 1930.0}, True),
         ({"test_power_w": 185}, True),
         ({"test_power_w": 186}, False),
+        ({"test_power_w": 175}, True),
+        ({"test_power_w": 174}, False),
         ({"stem_length_mm": 110.0}, False),
     ],
 )
@@ -264,10 +266,25 @@ def test_combining_takes_the_median_and_range_of_the_medians_as_shown() -> None:
     combined = combine(run, {Metric.KNEE_BDC: 151.0, Metric.KOPS: -28.0})
 
     assert combined == {
-        Metric.KNEE_BDC: Combined(151.0, 149.4, 154.0),
+        Metric.KNEE_BDC: Combined(151.0, 149.4, 154.0, 3),
         # No earlier test measured it: this test's own.
-        Metric.KOPS: Combined(-28.0, -28.0, -28.0),
+        Metric.KOPS: Combined(-28.0, -28.0, -28.0, 1),
     }
+
+
+@pytest.mark.parametrize(
+    ("earlier", "now", "median"),
+    [
+        (149.0, 154.0, 151.5),  # two tests: the midpoint
+        (64.9, 65.0, 65.0),  # 64.95, rounded as reports show it, so it classifies alike
+    ],
+)
+def test_two_tests_combine_to_their_midpoint_as_shown(
+    earlier: float, now: float, median: float
+) -> None:
+    combined = combine([summary(knee=earlier)], {Metric.KNEE_BDC: now})
+
+    assert combined[Metric.KNEE_BDC].median == median
 
 
 def test_the_report_combines_same_setup_tests() -> None:  # AC-26 amendment
@@ -288,7 +305,7 @@ def test_the_report_combines_same_setup_tests() -> None:  # AC-26 amendment
     assert (
         # This test alone is within 140-150°; combined, the setup is above it.
         "<td>Knee angle at BDC</td><td>149.0°</td><td>151.0°</td><td>149.0° to 154.0°</td>"
-        "<td>140&ndash;150°</td><td>above</td>"
+        "<td>3</td><td>140&ndash;150°</td><td>above</td>"
     ) in html
     assert "Same setup as the previous test: these differences are run-to-run variation." in html
 

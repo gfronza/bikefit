@@ -273,7 +273,7 @@ def _same_setup_section(
     rows = "\n".join(
         f"<tr><td>{escape(metric.value)}</td><td>{metric.shown(medians[metric])}</td>"
         f"<td>{metric.shown(both.median)}</td>"
-        f"<td>{metric.shown(both.low)} to {metric.shown(both.high)}</td>"
+        f"<td>{metric.shown(both.low)} to {metric.shown(both.high)}</td><td>{both.tests}</td>"
         f"{_target_cells(metric, both.median, preset)}</tr>"
         for metric, both in combined.items()
     )
@@ -283,9 +283,9 @@ def _same_setup_section(
         "<h2>Same setup</h2>\n"
         f"<p>This setup was also tested {len(same_setup)} "
         f"{'time' if len(same_setup) == 1 else 'times'} just before: {dates}. Each combined "
-        f"median is the median of the {len(same_setup) + 1} tests' medians; the range spans "
-        "them. Differences inside the range are run-to-run variation, not the setup.</p>\n"
-        "<table><tr><th>Metric</th><th>This test</th><th>Combined</th><th>Range</th>"
+        "median is the median of the medians of the tests that measured the metric; the range "
+        "spans them. Differences inside the range are run-to-run variation, not the setup.</p>\n"
+        "<table><tr><th>Metric</th><th>This test</th><th>Combined</th><th>Range</th><th>Tests</th>"
         f"{target_headers}</tr>\n{rows}\n</table>"
     )
 

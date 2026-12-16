@@ -89,10 +89,10 @@ negative pointing down. BikeFit computes where each combination puts the bar. Ot
 bar_target to null.
 
 When test.same_setup_tests is above 1, the rider tested this setup that many times in a row: \
-each metric's median is then the median of those tests' medians, this_test_median is this \
-test's own, and range_over_tests spans the tests' medians. Differences inside that range are \
-run-to-run variation in how the rider sat and held the bar, not an effect of the setup: base \
-recommendations on the combined median."""
+each metric's median is then the median of the medians of the tests_combined tests that \
+measured it, this_test_median is this test's own, and range_over_tests spans those medians. \
+Differences inside that range are run-to-run variation in how the rider sat and held the bar, \
+not an effect of the setup: base recommendations on the combined median."""
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -243,6 +243,7 @@ def fit_facts(
                 "median": median,
                 "this_test_median": row["median"],
                 "range_over_tests": [both.low, both.high],
+                "tests_combined": both.tests,
             }
         row |= {
             "target": None if target is None else [target.low, target.high],
