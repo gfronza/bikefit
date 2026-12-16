@@ -65,14 +65,17 @@ def test_sitting_further_back_than_last_time_cues_forward() -> None:  # AC-13 am
 
     assert lines == [
         "Sit about 15 mm further forward on the saddle.",
-        "Hands: as in your last test.",
+        "Hands: as in your last guided test.",
     ]
 
 
 @pytest.mark.parametrize(
     ("now", "expected"),
     [
-        (RiderPosition(-40.0, -15.0, 20.0), "Seat: as in your last test."),  # 10 mm is within
+        (
+            RiderPosition(-40.0, -15.0, 20.0),
+            "Seat: as in your last guided test.",
+        ),  # 10 mm is within
         (RiderPosition(-19.0, -15.0, 20.0), "Sit about 10 mm further back on the saddle."),  # 11
         (RiderPosition(-30.0, -55.0, 50.0), "Move your hands about 40 mm forward and 30 mm down."),
         (RiderPosition(-30.0, 15.0, 20.0), "Move your hands about 30 mm back."),
@@ -85,17 +88,55 @@ def test_cues_name_the_way_and_amount_beyond_the_tolerance(
     assert expected in cues(now, RiderPosition(-30.0, -15.0, 20.0))
 
 
-def test_only_what_both_tests_tracked_is_cued() -> None:
-    assert cues(RiderPosition(None, -15.0, 20.0), RiderPosition(-30.0, None, None)) == []
-    assert cues(RiderPosition(-30.0, None, None), RiderPosition(-30.0, -15.0, 20.0)) == [
-        "Seat: as in your last test."
+def test_what_the_warm_up_lacks_is_not_tracked_yet() -> None:  # FR-13 amendment
+    before = RiderPosition(-30.0, -15.0, 20.0)
+
+    assert cues(RiderPosition(None, None, None), before) == [
+        "Seat: not tracked yet.",
+        "Hands: not tracked yet.",
     ]
+    assert cues(RiderPosition(-30.0, None, None), before) == [
+        "Seat: as in your last guided test.",
+        "Hands: not tracked yet.",
+    ]
+
+
+def test_only_what_the_last_guided_test_has_is_cued() -> None:
+    assert cues(RiderPosition(-30.0, -15.0, 20.0), RiderPosition(None, -15.0, 20.0)) == [
+        "Hands: as in your last guided test."
+    ]
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        # 15 back and 20 down: 25 mm off, which is within.
+        (RiderPosition(-30.0, -30.0, 0.0), "Hands: as in your last guided test."),
+        # 24 back and 24 down: about 34 mm off, though neither is over 25 mm alone.
+        (RiderPosition(-30.0, -39.0, -4.0), "Move your hands about 25 mm forward and 25 mm up."),
+        # Only the part that rounds to a move is named.
+        (RiderPosition(-30.0, -45.0, 21.0), "Move your hands about 30 mm forward."),
+    ],
+)
+def test_the_hands_are_off_by_the_wrists_distance(now: RiderPosition, expected: str) -> None:
+    assert cues(now, RiderPosition(-30.0, -15.0, 20.0))[1] == expected
 
 
 def test_a_position_round_trips_through_json() -> None:
     position = RiderPosition(-30.5, None, 20.25)
 
     assert position_from_json(position_to_json(position)) == position
+
+
+def test_poses_age_out_while_the_rider_isnt_found() -> None:
+    window = PositionWindow()
+    window.add(rider((470.0, 760.0), (980.0, 880.0)), 10.0)
+    window.add(None, 13.0)  # exactly 3 s later: still in the window
+    assert window.position(CALIBRATION) is not None
+
+    window.add(None, 13.1)
+
+    assert window.position(CALIBRATION) is None
 
 
 def test_a_warm_up_reads_only_the_last_3_seconds() -> None:

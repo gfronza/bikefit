@@ -101,7 +101,11 @@ class GuidedTest(LiveView):
     def _ask_to_calibrate(self, before: str = "") -> None:
         self.step.setText(
             f"{before}Step 1 of 3: get off the bike so the saddle and bar are in view"
-            + ("" if self._line_up is None else ", line it up with the green points")
+            + (
+                ""
+                if self._line_up is None
+                else ", move the camera until the bike sits on the green points"
+            )
             + ", then press Calibrate and click the six points."
         )
         self.action.setText("Calibrate")
@@ -154,15 +158,15 @@ class GuidedTest(LiveView):
         """FR-13 amendment: sit and hold the bar as in the bike's last test."""
         if self._position_before is None or self._calibration is None:
             return ""
-        now = self._recent.position(self._calibration)
-        lines = [] if now is None else cues(now, self._position_before)
-        return "\n" + ("\n".join(lines) if lines else "Seat and hands: not tracked yet.")
+        now = self._recent.position(self._calibration) or RiderPosition(None, None, None)
+        lines = cues(now, self._position_before)
+        return "".join(f"\n{line}" for line in lines)
 
     @override
     def _frame_shown(self, frame: LiveFrame) -> None:
+        self._recent.add(frame.pose, frame.captured_s)
         if frame.pose is None:
             return
-        self._recent.add(frame.pose, frame.captured_s)
         if self._captured_poses is not None and len(self._captured_poses) < MAX_CAPTURED_POSES:
             self._captured_poses.append(frame.pose)
 

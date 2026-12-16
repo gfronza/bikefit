@@ -21,12 +21,12 @@ from test_claude import unreachable
 from test_clips import stored
 from test_live import FakeCamera, wait_for
 from test_recommendations import GOOD, GOOD_ITEMS, MODEL, FakeClaude, record, streamed
-from test_storage import CALIBRATION
+from test_storage import ANALYSIS, CALIBRATION, a_test
 
 from bikefit import guided_view as guided_view_module
 from bikefit.app import MainWindow
 from bikefit.bike import Bike, Geometry
-from bikefit.calibration import Pixel, Point
+from bikefit.calibration import BarPoint, Calibration, Pixel, Point
 from bikefit.camera import FrameHandler
 from bikefit.claude import ClaudeCall, save_api_key
 from bikefit.clips import clip_usage_bytes, delete_clip
@@ -35,7 +35,7 @@ from bikefit.fit_test import FitTest
 from bikefit.fit_test_page import FitTestPage, reveal_in_finder
 from bikefit.guide_widgets import CameraSetupGuide, GuideDialog
 from bikefit.guided import Durations
-from bikefit.guided_view import GuidedTest
+from bikefit.guided_view import GuidedCapture, GuidedTest
 from bikefit.guides import GUIDES
 from bikefit.live_view import LiveView
 from bikefit.metrics import Metric, Summary
@@ -1823,7 +1823,7 @@ def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
     assert guides == [page]  # not again for a bike with tests
     view = guided_view()
     # FR-12 amendment: lined up with the latest test, here the one analyzed again.
-    assert "line it up with the green points" in view.step.text()
+    assert "move the camera until the bike sits on the green points" in view.step.text()
     assert view.line_up_note.text().startswith(
         "Green: the points clicked for your 2026-12-14 09:30 test"
     )
@@ -1838,7 +1838,7 @@ def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
     # The same fake rider, so the seat and hands match the last test's.
     assert view.step.text() == (
         "Warm-up: 0:01 left at 180 W. Recording starts on its own.\n"
-        "Seat: as in your last test.\nHands: as in your last test."
+        "Seat: as in your last guided test.\nHands: as in your last guided test."
     )
     view.close()
 
@@ -2064,7 +2064,9 @@ def test_the_live_view_lines_up_with_the_bikes_latest_test(
 
     page.live_button.click()
 
-    (view,) = [w for w in QApplication.topLevelWidgets() if isinstance(w, LiveView)]
+    (view,) = [
+        w for w in QApplication.topLevelWidgets() if isinstance(w, LiveView) and w.isVisible()
+    ]
     assert view.line_up_note.text().startswith(
         "Green: the points clicked for your 2026-12-14 09:30 test, with the camera 1930 mm"
     )
@@ -2098,14 +2100,14 @@ def a_guided_view(
     fakes: Fakes, cameras: list[FakeCamera], tmp_path: Path, **kwargs: Any
 ) -> GuidedTest:
     def make_camera(on_frame: FrameHandler) -> FakeCamera:
-        cameras.append(FakeCamera(on_frame, count=100_000))
+        cameras.append(FakeCamera(on_frame, count=100_000, clip=fakes.clip, delay_s=0.3))
         return cameras[-1]
 
     view = GuidedTest(
         Side.LEFT,
         1067.0,
         180,
-        Durations(warm_up_s=60, capture_s=30),
+        kwargs.pop("durations", Durations(warm_up_s=60, capture_s=30)),
         tmp_path / "guided.mov",
         fakes.click,
         make_camera,
@@ -2132,7 +2134,7 @@ def test_a_warm_up_without_the_rider_tracked_says_so(
     view.action.click()
 
     assert view.step.text().endswith(
-        "Recording starts on its own.\nSeat and hands: not tracked yet."
+        "Recording starts on its own.\nSeat: not tracked yet.\nHands: not tracked yet."
     )
     view.close()
     cameras[0].stop()
@@ -2179,3 +2181,134 @@ def test_an_imported_test_after_a_guided_one_has_no_rider_position(
     guided, imported = storage.load_tests(bike_id).values()
     assert guided.position is not None
     assert imported.position is None
+
+
+class MovableRider(CirclingAnkleTracker):
+    """The fake rider, with the hip `hip_x` pixels across: move it to slide on the saddle."""
+
+    hip_x = 40.0
+    gone = False
+    """Out of view: no pose at all."""
+
+    @override
+    def track(self, frame: MatLike, timestamp_s: float) -> Pose | None:
+        if self.gone:
+            return None
+        pose = dict(super().track(frame, timestamp_s) or {})
+        pose[Joint.HIP] = Landmark(self.hip_x, 0.0, 1.0)
+        return pose
+
+
+def calibrated_and_warming_up(view: GuidedTest) -> None:
+    view.action.click()
+    wait_for(lambda: view.step.text().startswith("Step 2 of 3"))
+    view.action.click()
+
+
+def where(rider: MovableRider) -> RiderPosition:
+    """Where `rider` sits and holds the bar, measured against CLICKS as a guided test does."""
+    pose = rider.track(None, 0.0)  # type: ignore[arg-type]  # the fake never reads the frame
+    position = position_of([pose] if pose else [], Calibration(CLICKS, 1067.0, 0.0))
+    assert position is not None
+    return position
+
+
+def test_the_warm_up_cues_follow_the_rider(fakes: Fakes, tmp_path: Path) -> None:
+    rider = MovableRider()
+    fakes.tracker = rider
+    cameras: list[FakeCamera] = []
+    view = a_guided_view(fakes, cameras, tmp_path, position_before=where(rider))
+    calibrated_and_warming_up(view)
+    assert "Seat: as in your last guided test." in view.step.text()
+
+    rider.hip_x -= 2  # about 27 mm further back, at 1067 mm over 80 px
+
+    wait_for(lambda: "Sit about 25 mm further forward on the saddle." in view.step.text())
+    view.close()
+    cameras[0].stop()
+
+
+def test_the_position_saved_is_from_the_capture_only(fakes: Fakes, tmp_path: Path) -> None:
+    rider = MovableRider()
+    fakes.tracker = rider
+    cameras: list[FakeCamera] = []
+    view = a_guided_view(fakes, cameras, tmp_path, durations=Durations(warm_up_s=0, capture_s=30))
+    captured: list[GuidedCapture] = []
+    view.captured.connect(captured.append)
+    view.action.click()
+    wait_for(lambda: view.step.text().startswith("Step 2 of 3"))
+    time.sleep(0.3)  # frames before the capture, at the first position
+    rider.hip_x = 200.0
+
+    view.action.click()  # no warm-up: recording starts now
+
+    wait_for(lambda: bool(captured))
+    (capture,) = captured
+    assert capture.position is not None
+    assert capture.position.seat_mm == pytest.approx(where(rider).seat_mm, abs=1)
+    cameras[0].stop()
+
+
+def test_the_cues_compare_with_the_latest_guided_test(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-13 amendment
+    bike_id = storage.add_bike(TERRAVOX)
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    rider = MovableRider()
+    fakes.tracker = rider
+    now = where(rider)
+    assert now.seat_mm is not None
+    for seat_mm in (now.seat_mm + 100, now.seat_mm):  # the latest matches
+        test = replace(a_test(bike_id), position=replace(now, seat_mm=seat_mm))
+        storage.add_test(test, ANALYSIS)
+    cameras: list[FakeCamera] = []
+    page = guided_page(storage, data_dir, fakes, cameras, [])
+    page.guided_button.click()
+    view = guided_view()
+    wait_for(view.action.isEnabled)
+
+    calibrated_and_warming_up(view)
+
+    assert "Seat: as in your last guided test." in view.step.text()
+    view.close()
+
+
+def test_the_line_up_skips_a_test_filmed_in_another_shape(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-12 amendment
+    bike_id = storage.add_bike(TERRAVOX)
+    older = replace(CALIBRATION, bar_point=BarPoint.HOOD_TOP)  # no frame size: as clicked
+    imported = replace(CALIBRATION, frame_size=(1920, 1080))
+    for day, calibration in ((1, older), (2, imported)):
+        test = replace(
+            a_test(bike_id),
+            created_at=datetime(2026, 12, day, 9, 0, tzinfo=UTC),
+            calibration=calibration,
+        )
+        storage.add_test(test, ANALYSIS)
+    page = guided_page(storage, data_dir, fakes, [], [])
+
+    page.live_button.click()
+
+    (view,) = [
+        w for w in QApplication.topLevelWidgets() if isinstance(w, LiveView) and w.isVisible()
+    ]
+    assert view.line_up_note.text().startswith("Green: the points clicked for your 2026-12-01")
+    assert view.line_up_note.text().endswith("saddle and top of the hood sit on them.")
+    view.close()
+    wait_for(page.live_button.isEnabled)
+
+
+def test_a_rider_out_of_view_isnt_cued_from_older_poses(fakes: Fakes, tmp_path: Path) -> None:
+    rider = MovableRider()
+    fakes.tracker = rider
+    cameras: list[FakeCamera] = []
+    view = a_guided_view(fakes, cameras, tmp_path, position_before=where(rider))
+    calibrated_and_warming_up(view)
+    assert "Seat: as in your last guided test." in view.step.text()
+
+    rider.gone = True  # off the bike for a moment
+
+    wait_for(lambda: "Seat: not tracked yet." in view.step.text())
+    view.close()
+    cameras[0].stop()

@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 from bikefit.background import Job
 from bikefit.calibration import Calibration
 from bikefit.calibration_view import PointClicker, click_points
-from bikefit.camera import ContinuityCamera
+from bikefit.camera import HEIGHT, WIDTH, ContinuityCamera
 from bikefit.claude import ClientFactory, Outcome, client_for
 from bikefit.clips import delete_clip
 from bikefit.comparison import FitTestSummary, same_setup_run
@@ -601,10 +601,12 @@ class FitTestPage(QWidget):
 
     def _line_up(self, bike_id: int) -> LineUp | None:
         """FR-12 amendment: the bike's latest test, to put the camera back where it was."""
-        if not (tests := self._storage.load_tests(bike_id)):
-            return None
-        latest = tests[max(tests)]
-        return LineUp(latest.calibration, latest.created_at, latest.setup.camera_distance_mm)
+        for test in reversed(self._storage.load_tests(bike_id).values()):
+            # Older calibrations don't say, and guided tests, which they mostly are, are 4:3.
+            width, height = test.calibration.frame_size or (WIDTH, HEIGHT)
+            if width * HEIGHT == height * WIDTH:
+                return LineUp(test.calibration, test.created_at, test.setup.camera_distance_mm)
+        return None
 
     def _open_live(self, view: LiveView) -> None:
         self._live = view

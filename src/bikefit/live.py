@@ -60,7 +60,8 @@ class LineUp:
         )
         return (
             f"Green: the points clicked for your {self.tested_at:%Y-%m-%d %H:%M} test{distance}. "
-            "Move the camera until the axles, BB, saddle and hood tip sit on them."
+            "Move the camera until the axles, BB, saddle and "
+            f"{self.calibration.bar_point.value} sit on them."
         )
 
 

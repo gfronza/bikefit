@@ -5,6 +5,7 @@ like: the same tracker and, lined up as before, the same camera.
 """
 
 import json
+import math
 import statistics
 from collections import deque
 from collections.abc import Iterable
@@ -54,9 +55,11 @@ class PositionWindow:
         self._window_s = window_s
         self._poses: deque[tuple[float, Pose]] = deque()
 
-    def add(self, pose: Pose, at_s: float) -> None:
-        self._poses.append((at_s, pose))
-        while self._poses[0][0] < at_s - self._window_s:
+    def add(self, pose: Pose | None, at_s: float) -> None:
+        """Every shown frame, tracked or not, so poses age out while the rider isn't found."""
+        if pose is not None:
+            self._poses.append((at_s, pose))
+        while self._poses and self._poses[0][0] < at_s - self._window_s:
             self._poses.popleft()
 
     def position(self, calibration: Calibration) -> RiderPosition | None:
@@ -64,33 +67,35 @@ class PositionWindow:
 
 
 def cues(now: RiderPosition, before: RiderPosition) -> list[str]:
-    """What to change to sit and hold the bar as `before`, or that it already matches."""
+    """What to change to sit and hold the bar as `before`, that it matches, or that it can't
+    be told yet; only for what `before` has."""
     lines = []
-    if now.seat_mm is not None and before.seat_mm is not None:
-        forward = before.seat_mm - now.seat_mm
-        if abs(forward) > SEAT_TOLERANCE_MM:
+    if before.seat_mm is not None:
+        if now.seat_mm is None:
+            lines.append("Seat: not tracked yet.")
+        elif abs(forward := before.seat_mm - now.seat_mm) > SEAT_TOLERANCE_MM:
             way = "forward" if forward > 0 else "back"
             lines.append(f"Sit about {_about(forward)} mm further {way} on the saddle.")
         else:
-            lines.append("Seat: as in your last test.")
-    if (
-        now.hands_forward_mm is not None
-        and now.hands_up_mm is not None
-        and before.hands_forward_mm is not None
-        and before.hands_up_mm is not None
-    ):
-        forward = before.hands_forward_mm - now.hands_forward_mm
-        up = before.hands_up_mm - now.hands_up_mm
-        moves = [
-            f"{_about(distance)} mm {ahead if distance > 0 else behind}"
-            for distance, ahead, behind in ((forward, "forward", "back"), (up, "up", "down"))
-            if abs(distance) > HANDS_TOLERANCE_MM
-        ]
-        lines.append(
-            f"Move your hands about {' and '.join(moves)}."
-            if moves
-            else "Hands: as in your last test."
-        )
+            lines.append("Seat: as in your last guided test.")
+    if before.hands_forward_mm is not None and before.hands_up_mm is not None:
+        if now.hands_forward_mm is None or now.hands_up_mm is None:
+            lines.append("Hands: not tracked yet.")
+        else:
+            forward = before.hands_forward_mm - now.hands_forward_mm
+            up = before.hands_up_mm - now.hands_up_mm
+            if math.hypot(forward, up) > HANDS_TOLERANCE_MM:
+                moves = [
+                    f"{_about(distance)} mm {ahead if distance > 0 else behind}"
+                    for distance, ahead, behind in (
+                        (forward, "forward", "back"),
+                        (up, "up", "down"),
+                    )
+                    if _about(distance) > 0
+                ]
+                lines.append(f"Move your hands about {' and '.join(moves)}.")
+            else:
+                lines.append("Hands: as in your last guided test.")
     return lines
 
 
