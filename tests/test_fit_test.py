@@ -40,6 +40,7 @@ CALIBRATION = Calibration(
         ({"crank_length_mm": float("nan")}, "crank length must be above 0 mm"),
         ({"spacer_stack_mm": -5.0}, "spacer stack can't be negative"),
         ({"stem_angle_deg": 90.0}, "stem angle must be between -90 and 90°"),
+        ({"camera_distance_mm": -3000.0}, "camera distance must be above 0 mm"),
     ],
 )
 def test_rejects_an_impossible_setup(changes: dict[str, Any], message: str) -> None:

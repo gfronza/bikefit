@@ -243,6 +243,7 @@ def test_claude_gets_both_tests_in_order_and_a_matching_schema() -> None:  # FR-
         "crank_length_mm": None,
         "saddle_model": "",
         "notes": "",
+        "camera_distance_mm": None,
     }
     assert json.loads(body["messages"][0]["content"]) == {
         "targets": {"knee_bdc": [140, 150], "torso": [35, 45]},

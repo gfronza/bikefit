@@ -110,6 +110,7 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         " '<!-- recommendations -->' || char(10) || '<h2>Key positions</h2>')",
     ),
     ("ALTER TABLE profile ADD COLUMN hip_width_mm INTEGER",),
+    ("ALTER TABLE test ADD COLUMN camera_distance_mm REAL",),
 )
 GEOMETRY_COLUMNS = ", ".join(field.name for field in fields(Geometry))
 SETUP_COLUMNS = ", ".join(field.name for field in fields(Setup))

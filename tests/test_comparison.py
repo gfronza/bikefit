@@ -44,6 +44,7 @@ def raised(points: dict[Point, tuple[float, float]], mm: float) -> Calibration:
         ({"stem_length_mm": 110.0}, False),
         ({"test_power_w": 200, "stem_length_mm": 110.0}, False),  # power has its own warning
         ({"notes": "New cleats."}, False),
+        ({"stem_length_mm": 110.0, "camera_distance_mm": 3000.0}, False),  # moves the camera
         ({"stem_length_mm": 110.0, "spacer_stack_mm": 10.0}, True),
         ({"crank_length_mm": 170.0, "saddle_model": "Antares"}, True),  # unset to set counts
         ({"stem_angle_deg": 6.0, "spacer_stack_mm": 10.0}, True),

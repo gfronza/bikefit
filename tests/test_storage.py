@@ -90,7 +90,10 @@ def test_a_profile_saved_before_hip_width_loads_without_one(
 ) -> None:
     path = tmp_path / "bikefit.db"
     with monkeypatch.context() as patched:
-        patched.setattr("bikefit.storage.MIGRATIONS", storage.MIGRATIONS[:-1])
+        hip_width = storage.MIGRATIONS.index(
+            ("ALTER TABLE profile ADD COLUMN hip_width_mm INTEGER",)
+        )
+        patched.setattr("bikefit.storage.MIGRATIONS", storage.MIGRATIONS[:hip_width])
         Storage(path).close()
     with sqlite3.connect(path) as db:
         db.execute("INSERT INTO profile VALUES (1, 1700, 800, 90, 180, 'gravel', '', '')")
@@ -221,6 +224,7 @@ SETUP = Setup(
     crank_length_mm=172.5,
     saddle_model="Fizik Argo",
     notes="New cleats.",
+    camera_distance_mm=3150,
 )
 ANALYSIS = AnalysisRecord(
     created_at=datetime(2026, 12, 14, 9, 35, tzinfo=UTC),

@@ -20,6 +20,8 @@ class Setup:
     crank_length_mm: float | None = None
     saddle_model: str = ""
     notes: str = ""
+    camera_distance_mm: float | None = None
+    """Lens to the bike's centre plane (FR-11); describes the capture, not the bike."""
 
     def __post_init__(self) -> None:
         if self.test_power_w <= 0:
@@ -27,6 +29,7 @@ class Setup:
         for label, value in (
             ("stem length", self.stem_length_mm),
             ("crank length", self.crank_length_mm),
+            ("camera distance", self.camera_distance_mm),
         ):
             if value is not None and not (math.isfinite(value) and value > 0):
                 raise SetupError(f"{label} must be above 0 mm")

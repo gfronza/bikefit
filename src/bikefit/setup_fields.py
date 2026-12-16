@@ -26,6 +26,7 @@ MEASUREMENTS = {
     "stem_angle_deg": "stem angle (°)",
     "spacer_stack_mm": "spacer stack (mm)",
     "crank_length_mm": "crank length (mm)",
+    "camera_distance_mm": "camera distance (mm)",
 }
 
 

@@ -228,6 +228,7 @@ def test_a_new_test_starts_from_the_bikes_last_setup(
         "stem_angle_deg": "-6",
         "spacer_stack_mm": "15",
         "crank_length_mm": "172.5",
+        "camera_distance_mm": "",
     }
     assert page.setup_fields.saddle_model.text() == "Fizik Argo"
     assert page.setup_fields.notes.toPlainText() == "Saddle up 2 mm."

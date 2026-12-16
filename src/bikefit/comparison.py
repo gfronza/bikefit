@@ -15,10 +15,13 @@ SETUP_FIELDS = {
     "crank_length_mm": ("Crank length", "mm"),
     "saddle_model": ("Saddle model", ""),
     "notes": ("Notes", ""),
+    "camera_distance_mm": ("Camera distance", "mm"),
 }
-# FR-27 counts changes that move the rider: test power has its own warning (FR-22.b), and
-# notes describe a test rather than change it.
-POSITION_FIELDS = tuple(name for name in SETUP_FIELDS if name not in ("test_power_w", "notes"))
+# FR-27 counts changes that move the rider: test power has its own warning (FR-22.b), notes
+# describe a test rather than change it, and camera distance belongs to the capture.
+POSITION_FIELDS = tuple(
+    name for name in SETUP_FIELDS if name not in ("test_power_w", "notes", "camera_distance_mm")
+)
 MAX_POWER_DIFFERENCE_W = 5
 # Measured from calibration clicks (FR-10), shown to the whole mm.
 MEASURED_FIELDS = {
