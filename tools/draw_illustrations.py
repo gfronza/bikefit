@@ -238,6 +238,30 @@ def _inseam() -> str:
     )
 
 
+@drawing("hip_width")
+def _hip_width() -> str:
+    x, floor, tall = 200, 270, 230
+    hips = floor - tall * 0.48
+    books = "".join(
+        path(
+            f"M{side - 4},{hips - 26} L{side + 4},{hips - 26} L{side + 4},{hips + 18}"
+            f" L{side - 4},{hips + 18} Z",
+            INK,
+            2.5,
+        )
+        for side in (x - 26, x + 26)
+    )
+    return svg(
+        line((20, floor), (380, floor), SOFT, 2)
+        + standing_person(x, floor, tall)
+        + line((x - 18, hips), (x + 18, hips), INK, 3)  # the pelvis, at its widest
+        + books
+        + arrow((x - 30, hips + 34), (x + 30, hips + 34), "hip width", (-82, 5))
+        + text((310, hips - 20), "two books flat against", 13)
+        + text((310, hips - 2), "the widest part", 13)
+    )
+
+
 @drawing("power")
 def _power() -> str:
     return svg(

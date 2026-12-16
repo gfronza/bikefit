@@ -20,6 +20,8 @@ class Profile:
     discipline: Discipline
     flexibility_notes: str
     injury_notes: str
+    hip_width_mm: int | None = None
+    """Sets the KOPS body-plane offset (FR-11); None when not measured."""
 
     def __post_init__(self) -> None:
         for label, value in (
@@ -32,3 +34,5 @@ class Profile:
                 raise ProfileError(f"{label} is required")
         if self.inseam_mm >= self.height_mm:
             raise ProfileError("inseam must be shorter than height")
+        if self.hip_width_mm is not None and self.hip_width_mm <= 0:
+            raise ProfileError("hip width must be above 0 mm")

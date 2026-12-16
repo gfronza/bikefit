@@ -21,6 +21,7 @@ def test_every_guided_measurement_has_a_complete_guide() -> None:  # AC-45
     assert set(GUIDES) == {
         "height_mm",
         "inseam_mm",
+        "hip_width_mm",
         "stem_length_mm",
         "stem_angle_deg",
         "spacer_stack_mm",
@@ -94,7 +95,7 @@ def test_the_profile_fields_open_their_guides(tmp_path: Path) -> None:  # FR-42
     with Storage(tmp_path / "bikefit.db") as storage:
         page = ProfilePage(storage)
         buttons = help_buttons(page)
-        assert set(buttons) == {"height_mm", "inseam_mm", "test_power_w"}
+        assert set(buttons) == {"height_mm", "inseam_mm", "hip_width_mm", "test_power_w"}
 
         buttons["inseam_mm"].click()
 
@@ -151,7 +152,12 @@ def test_the_profile_uses_ranges_changed_in_settings(tmp_path: Path) -> None:  #
     with Storage(tmp_path / "bikefit.db") as storage:
         page = ProfilePage(storage, confirm=confirm)
         storage.set_typical_ranges(  # saved in Settings while the page is open
-            {"height_mm": (1, 9001), "inseam_mm": (2, 9002), "test_power_w": (3, 9003)}
+            {
+                "height_mm": (1, 9001),
+                "inseam_mm": (2, 9002),
+                "test_power_w": (3, 9003),
+                "hip_width_mm": (4, 9004),
+            }
         )
         for button in help_buttons(page).values():
             button.click()
@@ -163,9 +169,11 @@ def test_the_profile_uses_ranges_changed_in_settings(tmp_path: Path) -> None:  #
                 "Unit: mm. Typical range: 1 to 9001 mm.",
                 "Unit: mm. Typical range: 2 to 9002 mm.",
                 "Unit: W. Typical range: 3 to 9003 W.",
+                "Unit: mm. Typical range: 4 to 9004 mm.",
             }, facts
         page.height_mm.setValue(2500)
         page.inseam_mm.setValue(1100)
+        page.hip_width_mm.setValue(600)
         page.target_cadence_rpm.setValue(90)
         page.test_power_w.setValue(600)
 
@@ -237,6 +245,7 @@ def test_a_guides_dialog_shows_that_guides_drawing(tmp_path: Path) -> None:
     assert {name: guide.illustration for name, guide in GUIDES.items()} == {
         "height_mm": "height",
         "inseam_mm": "inseam",
+        "hip_width_mm": "hip_width",
         "test_power_w": "power",
         "stem_length_mm": "stem_length",
         "stem_angle_deg": "stem_angle",

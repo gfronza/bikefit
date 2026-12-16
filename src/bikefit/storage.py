@@ -109,6 +109,7 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "UPDATE analysis SET report_html = replace(report_html, '<h2>Key positions</h2>',"
         " '<!-- recommendations -->' || char(10) || '<h2>Key positions</h2>')",
     ),
+    ("ALTER TABLE profile ADD COLUMN hip_width_mm INTEGER",),
 )
 GEOMETRY_COLUMNS = ", ".join(field.name for field in fields(Geometry))
 SETUP_COLUMNS = ", ".join(field.name for field in fields(Setup))
@@ -142,12 +143,14 @@ class Storage:
         with self._db:  # ends the read transaction, so its lock doesn't outlive the read
             row = self._db.execute(
                 "SELECT height_mm, inseam_mm, target_cadence_rpm, test_power_w, discipline,"
-                " flexibility_notes, injury_notes FROM profile"
+                " flexibility_notes, injury_notes, hip_width_mm FROM profile"
             ).fetchone()
         if row is None:
             return None
-        height, inseam, cadence, power, discipline, flexibility, injury = row
-        return Profile(height, inseam, cadence, power, Discipline(discipline), flexibility, injury)
+        height, inseam, cadence, power, discipline, flexibility, injury, hip_width = row
+        return Profile(
+            height, inseam, cadence, power, Discipline(discipline), flexibility, injury, hip_width
+        )
 
     def save_profile(self, profile: Profile) -> None:
         try:
@@ -158,7 +161,7 @@ class Storage:
     def _write_profile(self, profile: Profile) -> None:
         with self._db:
             self._db.execute(
-                "INSERT OR REPLACE INTO profile VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO profile VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     profile.height_mm,
                     profile.inseam_mm,
@@ -167,6 +170,7 @@ class Storage:
                     profile.discipline.value,
                     profile.flexibility_notes,
                     profile.injury_notes,
+                    profile.hip_width_mm,
                 ),
             )
 

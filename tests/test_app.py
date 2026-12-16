@@ -15,6 +15,7 @@ pytestmark = pytest.mark.usefixtures("qapp")
 def fill(page: ProfilePage) -> None:
     page.height_mm.setValue(1700)
     page.inseam_mm.setValue(800)
+    page.hip_width_mm.setValue(300)
     page.target_cadence_rpm.setValue(90)
     page.test_power_w.setValue(180)
     page.discipline.setCurrentIndex(page.discipline.findData(Discipline.GRAVEL))
@@ -36,11 +37,26 @@ def test_profile_shows_unchanged_after_a_restart(tmp_path: Path) -> None:  # AC-
         page = restarted.profile
         assert page.height_mm.value() == 1700
         assert page.inseam_mm.value() == 800
+        assert page.hip_width_mm.value() == 300
         assert page.target_cadence_rpm.value() == 90
         assert page.test_power_w.value() == 180
         assert page.discipline.currentData() == Discipline.GRAVEL
         assert page.flexibility_notes.toPlainText() == "Fictional: stiff."
         assert page.injury_notes.toPlainText() == "Fictional: sore."
+
+
+def test_a_profile_without_hip_width_is_saved_without_one(tmp_path: Path) -> None:  # FR-1
+    with Storage(tmp_path / "bikefit.db") as storage:
+        page = ProfilePage(storage)
+        fill(page)
+        page.hip_width_mm.setValue(0)
+
+        page.save_button.click()
+
+        profile = storage.load_profile()
+        assert profile is not None
+        assert profile.hip_width_mm is None
+        assert page.hip_width_mm.text() == "not set"
 
 
 def test_a_fresh_install_shows_an_empty_profile(tmp_path: Path) -> None:

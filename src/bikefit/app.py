@@ -50,6 +50,7 @@ class ProfilePage(QWidget):
         self._confirm = confirm
         self.height_mm = _spin_box("mm", 3000)
         self.inseam_mm = _spin_box("mm", 2000)
+        self.hip_width_mm = _spin_box("mm", 1000)
         self.target_cadence_rpm = _spin_box("rpm", 200)
         self.test_power_w = _spin_box("W", 2000)
         self.discipline = QComboBox()
@@ -62,6 +63,9 @@ class ProfilePage(QWidget):
         form = QFormLayout(self)
         form.addRow("Height", with_help(self.height_mm, "height_mm", storage.typical_ranges))
         form.addRow("Inseam", with_help(self.inseam_mm, "inseam_mm", storage.typical_ranges))
+        form.addRow(
+            "Hip width", with_help(self.hip_width_mm, "hip_width_mm", storage.typical_ranges)
+        )
         form.addRow("Target cadence", self.target_cadence_rpm)
         form.addRow(
             "Standard test power",
@@ -85,6 +89,7 @@ class ProfilePage(QWidget):
                 discipline=Discipline(self.discipline.currentData()),  # Qt hands back a str
                 flexibility_notes=self.flexibility_notes.toPlainText(),
                 injury_notes=self.injury_notes.toPlainText(),
+                hip_width_mm=self.hip_width_mm.value() or None,  # 0 shows "not set"
             )
             saved = self._storage.load_profile()
             ranges = self._storage.typical_ranges()
@@ -100,6 +105,7 @@ class ProfilePage(QWidget):
     def _show(self, profile: Profile) -> None:
         self.height_mm.setValue(profile.height_mm)
         self.inseam_mm.setValue(profile.inseam_mm)
+        self.hip_width_mm.setValue(profile.hip_width_mm or 0)
         self.target_cadence_rpm.setValue(profile.target_cadence_rpm)
         self.test_power_w.setValue(profile.test_power_w)
         self.discipline.setCurrentIndex(self.discipline.findData(profile.discipline))
@@ -114,6 +120,7 @@ def _guided(profile: Profile | None) -> dict[str, float | None]:
     return {
         "height_mm": profile.height_mm or None,
         "inseam_mm": profile.inseam_mm or None,
+        "hip_width_mm": profile.hip_width_mm,
         "test_power_w": profile.test_power_w or None,
     }
 

@@ -71,6 +71,7 @@ def test_refuses_a_database_from_a_newer_bikefit(tmp_path: Path) -> None:
         ({"target_cadence_rpm": 0}, "target cadence is required"),
         ({"test_power_w": 0}, "standard test power is required"),
         ({"inseam_mm": 1700}, "inseam must be shorter than height"),
+        ({"hip_width_mm": -300}, "hip width must be above 0 mm"),
     ],
 )
 def test_rejects_incomplete_or_impossible_profiles(changes: dict[str, int], message: str) -> None:
@@ -82,6 +83,23 @@ def test_rejects_incomplete_or_impossible_profiles(changes: dict[str, int], mess
     } | changes
     with pytest.raises(ProfileError, match=message):
         Profile(**fields, discipline=Discipline.ROAD, flexibility_notes="", injury_notes="")
+
+
+def test_a_profile_saved_before_hip_width_loads_without_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "bikefit.db"
+    with monkeypatch.context() as patched:
+        patched.setattr("bikefit.storage.MIGRATIONS", storage.MIGRATIONS[:-1])
+        Storage(path).close()
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO profile VALUES (1, 1700, 800, 90, 180, 'gravel', '', '')")
+
+    with Storage(path) as opened:
+        profile = opened.load_profile()
+
+    assert profile is not None
+    assert (profile.height_mm, profile.hip_width_mm) == (1700, None)
 
 
 def test_a_failed_migration_leaves_no_part_of_itself_behind(

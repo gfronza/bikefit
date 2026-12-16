@@ -65,6 +65,16 @@ GUIDES = {
         600,
         1000,
     ),
+    "hip_width_mm": Guide(
+        "Hip width",
+        "hip_width",
+        "Stand barefoot with your feet together. Press two books flat against the outside of "
+        "your hips at their widest point, the bony bumps at the top of your thighs, keeping "
+        "the books parallel. Step away and measure the gap between them.",
+        "mm",
+        250,
+        450,
+    ),
     "test_power_w": Guide(
         "Power",
         "power",
