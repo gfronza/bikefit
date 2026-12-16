@@ -287,6 +287,14 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
     3 can't be compared, since the pictures would no longer fit on screen. Reason: the rider
     wanted to see a few tests' positions next to each other, not only each test against the
     one before.
+  - Amended 2026-12-16: when the bike's latest tests before this one have the same setup as it,
+    the report also shows each metric's median combined over those tests and this one (the
+    median of their medians), the range of their medians, and the combined median against its
+    target, and says the changes since the previous test are run-to-run variation. Same setup
+    means no field counted as changed under FR-27 and test power within 5 W, each earlier test
+    compared with this one, so small moves can't add up across a run of tests. Reason: two runs
+    at one setup differed by 5° at the knee, half a target range, so one test's median isn't
+    enough to act on.
 - **FR-27:** The system shall warn when more than one setup field changed since the previous test
   of the same bike.
   - Amended 2026-12-14: a measured field (saddle height, setback, reach, drop) counts as changed
@@ -307,6 +315,10 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   - the amount (mm or degrees)
   - the reason
   - the metrics it addresses
+  - Amended 2026-12-16: with same-setup tests (FR-26 amendment), Claude gets each metric's
+    combined median, this test's median and the range of the tests' medians, and is told that
+    differences inside that range are run-to-run variation. Reason: from one run it recommended
+    lowering a saddle that the run before, at the same setup, had found in range.
 - **FR-30:** The system shall mark exactly one recommendation as the next change.
 - **FR-31:** The system shall compute, deterministically, the bar position that results from any
   stem length, stem angle and spacer stack, given the bike geometry.
@@ -604,6 +616,11 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
     side-by-side page has 3 columns oldest first, the second and third each showing +6 mm on
     saddle height, and each column has its BDC, TDC and 3 o'clock pictures. Given 4 selected
     tests, View report is unavailable and says at most 3 can be compared.
+  - Amended 2026-12-16: given a test whose two previous tests have the same setup and knee
+    angles at BDC of 149°, 154° and 151°, then its report shows a combined median of 151.0°,
+    a range of 149.0 to 154.0° and calls the change since the previous test run-to-run
+    variation. Given a saddle 6 mm lower than the previous test's, then no combined medians
+    are shown.
 - **AC-27:** Given two setup fields changed since the previous test, then a multiple-change warning
   is shown. Given one changed field, no warning is shown.
 - **AC-28:** Given a bike with 5 tests, then each metric's trend chart has 5 points in test order.
