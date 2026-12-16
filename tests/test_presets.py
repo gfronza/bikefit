@@ -30,7 +30,8 @@ def test_a_fresh_install_has_the_three_presets_with_every_metric(tmp_path: Path)
 
     assert sorted(p.stem for p in tmp_path.glob("*.yaml")) == SHIPPED
     for name in SHIPPED:
-        assert set(load_preset(tmp_path, name).ranges) == set(Metric)
+        # No source sets a KOPS range yet; the rider adds one (FR-18 amendment).
+        assert set(load_preset(tmp_path, name).ranges) == set(Metric) - {Metric.KOPS}
 
 
 @pytest.mark.parametrize(
@@ -80,6 +81,14 @@ def test_a_preset_may_leave_metrics_unclassified(tmp_path: Path) -> None:
     assert preset.description == ""
 
 
+def test_a_rider_can_add_a_kops_range_in_mm(tmp_path: Path) -> None:  # FR-18
+    install_presets(tmp_path)
+    path = tmp_path / "gravel.yaml"
+    path.write_text(path.read_text() + "  kops: [-10, 10]\n")
+
+    assert load_preset(tmp_path, "gravel").ranges[Metric.KOPS] == Range(-10, 10)
+
+
 def test_an_unknown_preset_lists_the_available_ones(tmp_path: Path) -> None:
     with pytest.raises(PresetError, match="no preset named 'race'; available: gravel, road-agg"):
         load_preset(tmp_path, "race")
@@ -99,6 +108,7 @@ def test_an_unknown_preset_lists_the_available_ones(tmp_path: Path) -> None:
         ("ranges:\n  knee_bdc: ['140', 150]\n", r"knee_bdc must be \[min, max\]"),
         ("ranges:\n  knee_bdc: [true, 150]\n", r"knee_bdc must be \[min, max\]"),
         ("ranges:\n  knee_bdc: [.nan, 150]\n", r"knee_bdc must be \[min, max\]"),
+        ("ranges:\n  kops: 0\n", r"kops must be \[min, max\] in degrees \(mm for kops\)"),
     ],
 )
 def test_a_badly_edited_preset_says_what_is_wrong(

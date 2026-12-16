@@ -64,7 +64,8 @@ ACTIONS = {
 SYSTEM = """You're an experienced bike fitter reviewing one test from BikeFit, a fitting app. \
 BikeFit filmed the rider from the side, pedalling on a trainer at a steady power, and measured \
 joint angles over many pedal strokes. Every number you get was measured or typed in: take it as \
-correct, and don't estimate anything that wasn't measured.
+correct, and don't estimate anything that wasn't measured. Metrics are in degrees, except \
+kops: how far the knee is ahead (+) or behind (-) the pedal spindle at 3 o'clock, in mm.
 
 Recommend setup changes that would bring metrics outside their target range back inside it, \
 most important first. For each, give the parameter, the direction, the amount, a short reason \
@@ -222,9 +223,10 @@ def fit_facts(
             {
                 "metric": metric.name.lower(),
                 "name": metric.value,
-                "median_deg": median,
-                "iqr_deg": round(summary.iqr, 1),
-                "target_deg": None if target is None else [target.low, target.high],
+                "unit": metric.unit,
+                "median": median,
+                "iqr": round(summary.iqr, 1),
+                "target": None if target is None else [target.low, target.high],
                 "versus_target": None if target is None else target.classify(median).value,
             }
         )

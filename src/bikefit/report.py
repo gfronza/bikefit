@@ -12,8 +12,10 @@ from bikefit.comparison import (
     multiple_changes_warning,
     power_mismatch_warning,
 )
+from bikefit.kops import why_not
 from bikefit.metrics import Metric, Summary, summarize
 from bikefit.presets import Preset
+from bikefit.profile import Profile
 from bikefit.recommendations import BarTarget, Recommendations
 from bikefit.setup_snapshot import Setup
 from bikefit.strokes import median_cadence_rpm
@@ -33,6 +35,7 @@ def render_report(
     setup: Setup | None = None,
     previous: FitTestSummary | None = None,
     clip_name: str | None = None,
+    profile: Profile | None = None,
 ) -> str:
     """Render a self-contained HTML report: inline styles and images, nothing external.
 
@@ -74,7 +77,7 @@ def render_report(
         flags.append(calibration.level_warning)
     flags.extend(extra_flags)
     flag = "\n".join(f'<p class="flag">{escape(text)}</p>' for text in flags)
-    metrics = _metrics_table(analysis, preset, calibration is not None)
+    metrics = _metrics_table(analysis, preset, calibration is not None, setup, profile)
     snapshot = "" if setup is None else _setup_section(setup)
     comparison = (
         ""
@@ -276,9 +279,9 @@ def _comparison_section(
     metric_rows = "\n".join(
         _row(
             metric.value,
-            _angle(previous.metrics.get(metric)),
-            _angle(medians.get(metric)),
-            _angle_change(previous.metrics.get(metric), medians.get(metric)),
+            _median(metric, previous.metrics.get(metric), bool(previous.metrics)),
+            _median(metric, medians.get(metric), bool(medians)),
+            _median_change(metric, previous.metrics.get(metric), medians.get(metric)),
         )
         for metric in Metric
     )
@@ -311,25 +314,34 @@ def _setup_change(before: float | str | None, after: float | str | None, unit: s
     return "changed"
 
 
-def _angle(summary: Summary | float | None) -> str:
+def _median(metric: Metric, summary: Summary | float | None, any_strokes: bool) -> str:
     value = summary.median if isinstance(summary, Summary) else summary
-    return "no usable strokes" if value is None else f"{value:.1f}°"
+    if value is None:
+        return "not measured" if any_strokes else "no usable strokes"
+    return metric.shown(value)
 
 
-def _angle_change(before: Summary | None, after: float | None) -> str:
+def _median_change(metric: Metric, before: Summary | None, after: float | None) -> str:
     if before is None or after is None:
         return ""
     # From the medians as shown, so the change matches the two numbers beside it.
-    return f"{round(after, 1) - round(before.median, 1):+.1f}°"
+    return metric.shown(round(after, 1) - round(before.median, 1), signed=True)
 
 
-def _metrics_table(analysis: Analysis, preset: Preset | None, calibrated: bool) -> str:
+def _metrics_table(
+    analysis: Analysis,
+    preset: Preset | None,
+    calibrated: bool,
+    setup: Setup | None,
+    profile: Profile | None,
+) -> str:
     if not analysis.usable:
         return "<p>No usable pedal strokes.</p>"
+    summaries = summarize([measured.metrics for measured in analysis.usable])
     rows = "\n".join(
-        f"<tr><td>{escape(metric.value)}</td><td>{summary.median:.1f}°</td>"
-        f"<td>{summary.iqr:.1f}°</td>{_target_cells(metric, summary.median, preset)}</tr>"
-        for metric, summary in summarize([measured.metrics for measured in analysis.usable]).items()
+        f"<tr><td>{escape(metric.value)}</td><td>{metric.shown(summary.median)}</td>"
+        f"<td>{metric.shown(summary.iqr)}</td>{_target_cells(metric, summary.median, preset)}</tr>"
+        for metric, summary in summaries.items()
     )
     target_headers = "" if preset is None else "<th>Target</th><th>Median vs target</th>"
     return (
@@ -337,8 +349,28 @@ def _metrics_table(analysis: Analysis, preset: Preset | None, calibrated: bool) 
         f"{rows}\n</table>\n"
         f"<p>Over {len(analysis.usable)} usable strokes. "
         f"{escape(Metric.TORSO.value)} is against "
-        + ("the axle line.</p>" if calibrated else "the image horizontal until calibration.</p>")
+        + ("the axle line." if calibrated else "the image horizontal until calibration.")
+        + _kops_note(analysis, setup, profile)
+        + "</p>"
     )
+
+
+def _kops_note(analysis: Analysis, setup: Setup | None, profile: Profile | None) -> str:
+    """FR-18: what the KOPS offset means and how many strokes it covers, or why there's none."""
+    if setup is None:
+        return ""
+    if (needs := why_not(setup, profile)) is not None:
+        return f" The KOPS offset needs {needs}."
+    measured = sum(Metric.KOPS in stroke.metrics for stroke in analysis.usable)
+    if measured == 0:
+        return " No KOPS offset: the knee was unsure at 3 o'clock in every stroke."
+    note = " The KOPS offset is the knee ahead (+) or behind (-) the pedal spindle at 3 o'clock"
+    if measured == len(analysis.usable):
+        return note + "."
+    note += f", over {measured} of these strokes: the knee was unsure at 3 o'clock in the rest."
+    if measured < MIN_USABLE_STROKES:
+        note += f" Under {MIN_USABLE_STROKES} strokes, its median is low-confidence (FR-21)."
+    return note
 
 
 def _target_cells(metric: Metric, median: float, preset: Preset | None) -> str:
@@ -348,7 +380,7 @@ def _target_cells(metric: Metric, median: float, preset: Preset | None) -> str:
         return "<td>none</td><td></td>"
     # Classify the median as shown, so 150.04 shown as 150.0 isn't called above 140-150.
     verdict = target.classify(round(median, 1))
-    return f"<td>{target.low:g}&ndash;{target.high:g}°</td><td>{verdict.value}</td>"
+    return f"<td>{target.low:g}&ndash;{target.high:g}{metric.suffix}</td><td>{verdict.value}</td>"
 
 
 def _figure(caption: str, jpeg: bytes) -> str:

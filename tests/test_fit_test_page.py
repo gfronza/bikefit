@@ -1232,7 +1232,7 @@ def test_a_saved_tests_report_has_claudes_recommendations(
     facts = json.loads(body["messages"][0]["content"])
     knee = analysis.metrics[Metric.KNEE_BDC].median
     (knee_row,) = (row for row in facts["metrics"] if row["metric"] == "knee_bdc")
-    assert knee_row["median_deg"] == round(knee, 1)
+    assert knee_row["median"] == round(knee, 1)
     assert facts["setup"]["test_power_w"] == 180
     assert facts["frame_geometry"] == {"wheelbase_mm": 1067}
     assert '<p class="next">Next change: Raise the saddle by 5 mm.</p>' in shown_report(page, fakes)

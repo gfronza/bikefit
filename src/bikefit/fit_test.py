@@ -13,6 +13,7 @@ from bikefit.calibration import Calibration
 from bikefit.claude import ClientFactory, Outcome, client_for
 from bikefit.comparison import FitTestSummary
 from bikefit.errors import StorageError
+from bikefit.kops import kops_geometry
 from bikefit.metrics import Metric, Summary, summarize
 from bikefit.presets import load_preset
 from bikefit.profile import Profile
@@ -76,8 +77,9 @@ def analyze_for_test(
     A stored clip has a generated file name; `clip_name` is the one the rider knows it by.
     """
     preset = load_preset(presets_dir, bike.preset)
+    kops = kops_geometry(calibration, setup, profile, (clip.width, clip.height))
     with track_with(bike.side) as tracker:
-        analysis = analyze(clip, tracker, progress, calibration.tilt_deg)
+        analysis = analyze(clip, tracker, progress, calibration.tilt_deg, kops)
     per_stroke = [measured.metrics for measured in analysis.usable]
     cadence = median_cadence_rpm([measured.stroke for measured in analysis.usable])
     flags = () if profile is None else profile_flags(cadence, setup.test_power_w, profile)
@@ -97,6 +99,7 @@ def analyze_for_test(
             setup=setup,
             previous=previous,
             clip_name=clip_name,
+            profile=profile,
         ),
     )
 

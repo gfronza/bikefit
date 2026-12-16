@@ -124,15 +124,32 @@ def test_the_report_compares_setup_and_every_metric_with_the_previous_test() -> 
     assert "<td>Saddle model</td><td>Argo</td><td>Argo</td><td>no change</td>" in html
     assert "<td>Test power</td><td>180 W</td><td>200 W</td><td>+20 W</td>" in html
     for metric in Metric:
-        if metric is not Metric.ANKLE_RANGE:
+        if metric not in (Metric.ANKLE_RANGE, Metric.KOPS):
             row = f"<td>{metric.value}</td><td>10.0°</td><td>9.5°</td><td>-0.5°</td>"
             assert row in html, metric
-    assert "<td>Ankle range</td><td>no usable strokes</td><td>9.5°</td><td></td>" in html
+    assert "<td>KOPS offset</td><td>10.0 mm</td><td>9.5 mm</td><td>-0.5 mm</td>" in html
+    # A test from before ankle range was measured.
+    assert "<td>Ankle range</td><td>not measured</td><td>9.5°</td><td></td>" in html
     assert "Test power differs from the previous test (180 W, now 200 W)" in html
     assert (
         "3 setup fields changed since the previous test (saddle height, stem length, stem angle)"
         in html
     )
+
+
+def test_a_previous_test_without_usable_strokes_has_no_medians() -> None:
+    previous = FitTestSummary(datetime(2026, 12, 7, tzinfo=UTC), BEFORE, MEASURED, metrics={})
+
+    html = render_report(
+        CLIP,
+        strokes_analysis(detected=20, usable=20),
+        CALIBRATION,
+        None,
+        setup=BEFORE,
+        previous=previous,
+    )
+
+    assert "<td>Knee angle at BDC</td><td>no usable strokes</td><td>9.5°</td><td></td>" in html
 
 
 def test_the_comparison_change_matches_the_medians_shown() -> None:

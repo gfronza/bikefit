@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import cv2
 from cv2.typing import MatLike
 
+from bikefit.kops import KopsGeometry
 from bikefit.metrics import KeyFrames, Metric, stroke_metrics
 from bikefit.strokes import Stroke, detect_strokes
 from bikefit.tracking import Joint, Pose, Tracker, TrackerInfo
@@ -71,6 +72,7 @@ def analyze(
     tracker: Tracker,
     progress: Callable[[int, int], None] | None = None,
     road_tilt_deg: float = 0.0,
+    kops: KopsGeometry | None = None,
 ) -> Analysis:
     """Track the rider, split pedal strokes, measure each, and keep skeleton frames.
 
@@ -94,7 +96,7 @@ def analyze(
     key_frames: list[KeyFrames] = []
     for stroke in strokes:
         if (
-            measured := stroke_metrics(clip.timestamps_s, poses, stroke, road_tilt_deg)
+            measured := stroke_metrics(clip.timestamps_s, poses, stroke, road_tilt_deg, kops)
         ) is not None:
             usable.append(MeasuredStroke(stroke, measured[0]))
             key_frames.append(measured[1])

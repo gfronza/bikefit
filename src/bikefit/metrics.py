@@ -7,6 +7,7 @@ from enum import StrEnum
 
 import numpy as np
 
+from bikefit.kops import KopsGeometry
 from bikefit.strokes import BDC_SEARCH_TURNS, STROKE_JOINTS, Stroke
 from bikefit.tracking import Joint, Pose
 
@@ -24,6 +25,20 @@ class Metric(StrEnum):
     ELBOW = "Elbow angle (stroke mean)"
     ANKLE_BDC = "Ankle angle at BDC"
     ANKLE_RANGE = "Ankle range"
+    KOPS = "KOPS offset"
+
+    @property
+    def unit(self) -> str:
+        return "mm" if self is Metric.KOPS else "°"
+
+    @property
+    def suffix(self) -> str:
+        """The unit as written after a number: 12°, but 12 mm."""
+        return self.unit if self.unit == "°" else f" {self.unit}"
+
+    def shown(self, value: float, signed: bool = False) -> str:
+        """The value to one decimal with its unit, as reports show it."""
+        return f"{value:{'+' if signed else ''}.1f}{self.suffix}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +65,7 @@ def stroke_metrics(
     poses: Sequence[Pose | None],
     stroke: Stroke,
     road_tilt_deg: float = 0.0,
+    kops: KopsGeometry | None = None,
 ) -> tuple[dict[Metric, float], KeyFrames] | None:
     """FR-17 metrics for one stroke, or None when FR-19 drops it.
 
@@ -59,6 +75,7 @@ def stroke_metrics(
     stroke short. Each metric uses only frames where its own joints are confident.
     Torso is against road horizontal, `road_tilt_deg` from image horizontal (positive when
     the front axle is higher); uncalibrated, that's 0 and "horizontal" is the image's x axis.
+    The KOPS offset needs `kops`, and a confident knee at 3 o'clock; otherwise it's left out.
     """
     in_stroke = [i for i, t in enumerate(timestamps_s) if stroke.start_s <= t < stroke.end_s]
     for joint in METRIC_JOINTS:
@@ -109,14 +126,19 @@ def stroke_metrics(
         Metric.ANKLE_BDC: interior_angle(pose_at[bdc], Joint.KNEE, Joint.ANKLE, Joint.FOOT),
         Metric.ANKLE_RANGE: max(ankle) - min(ankle),
     }
+    if kops is not None and _confident(poses, three_oclock, Joint.KNEE):
+        knee = pose_at[three_oclock][Joint.KNEE]
+        metrics[Metric.KOPS] = kops.offset_mm((knee.x, knee.y))
     return metrics, KeyFrames(bdc=bdc, tdc=tdc, three_oclock=three_oclock)
 
 
 def summarize(per_stroke: Sequence[Mapping[Metric, float]]) -> dict[Metric, Summary]:
+    """Each metric over the strokes that have it; one no stroke has is left out."""
     summaries = {}
     for metric in Metric:
-        q1, median, q3 = np.percentile([m[metric] for m in per_stroke], [25, 50, 75])
-        summaries[metric] = Summary(median=float(median), iqr=float(q3 - q1))
+        if values := [m[metric] for m in per_stroke if metric in m]:
+            q1, median, q3 = np.percentile(values, [25, 50, 75])
+            summaries[metric] = Summary(median=float(median), iqr=float(q3 - q1))
     return summaries
 
 

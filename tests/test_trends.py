@@ -167,6 +167,25 @@ def test_each_point_shows_its_value_above_it() -> None:
     } == {"middle"}
 
 
+def test_the_kops_chart_is_in_mm() -> None:  # FR-18
+    preset = Preset("gravel", "", {Metric.KOPS: Range(-10, 10)})
+    history = [
+        (datetime(2026, 12, day, 9, 0, tzinfo=UTC), {Metric.KOPS: Summary(kops, 1.0)})
+        for day, kops in zip(range(1, 3), [12.0, -4.5], strict=True)
+    ]
+
+    html = render_trends("Terravox", history, preset)
+
+    kops = charts(html)[Metric.KOPS.value]
+    assert [text for _, _, text in values(kops)] == ["12.0 mm", "-4.5 mm"]
+    assert [title for _, _, title in points(kops)] == [
+        "2026-12-01 09:00: 12.0 mm",
+        "2026-12-02 09:00: -4.5 mm",
+    ]
+    assert labels(kops)[:2] == ["15 mm", "-13 mm"]  # -10 to 12, padded by 2.2
+    assert '<p class="target">Target -10 to 10 mm</p>' in html
+
+
 def test_crowded_charts_show_each_value_on_hover() -> None:
     history = [
         (datetime(2026, 12, 1, 9, 0, tzinfo=UTC), {Metric.KNEE_BDC: Summary(140.0 + i, 1.0)})

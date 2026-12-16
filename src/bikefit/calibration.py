@@ -77,14 +77,18 @@ class Calibration:
         return math.degrees(math.atan2(rear_y - front_y, abs(front_x - rear_x)))
 
     @property
-    def measurements(self) -> BikeMeasurements:
+    def forward(self) -> Pixel:
+        """Unit vector along road horizontal, towards the front wheel, in image pixels."""
         rear, front = self.points[Point.REAR_AXLE], self.points[Point.FRONT_AXLE]
-        # Unit vectors along road horizontal towards the front wheel, and road vertical
-        # pointing up the image (image y grows downwards).
-        forward = (
+        return (
             (front[0] - rear[0]) / self.axle_distance_px,
             (front[1] - rear[1]) / self.axle_distance_px,
         )
+
+    @property
+    def measurements(self) -> BikeMeasurements:
+        forward = self.forward
+        # Road vertical, pointing up the image (image y grows downwards).
         up = (forward[1], -forward[0])
         if up[1] > 0:
             up = (-up[0], -up[1])

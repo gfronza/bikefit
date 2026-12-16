@@ -16,6 +16,8 @@ All three presets assume **hands on the hoods** and a steady, moderate effort. E
 | Ankle angle at BDC (knee–ankle–foot_index) | 110–125 (P) | 110–125 (P) | 110–125 (P) | medium, lower than knee |
 | Ankle range (max − min over a stroke) | 20–30 (S) | 20–30 (S) | 20–30 (S) | high, informational |
 
+No preset has a KOPS offset range. The KOPS offset is how far the knee is ahead (+) or behind (−) the pedal spindle at 3 o'clock, in mm. It's reported without a verdict until you add `kops: [min, max]` to a preset. Its accuracy depends on the camera distance and hip width (SPEC FR-11).
+
 ## Changes from the researched input
 
 These follow the adversarial verdicts:

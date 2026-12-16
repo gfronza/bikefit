@@ -89,7 +89,7 @@ def _range(value: object, where: str) -> Range:
         and all(isinstance(v, int | float) and not isinstance(v, bool) for v in value)
         and all(math.isfinite(v) for v in value)
     ):
-        raise PresetError(f"{where} must be [min, max] in degrees, got {value!r}")
+        raise PresetError(f"{where} must be [min, max] in degrees (mm for kops), got {value!r}")
     low, high = value
     if low > high:
         raise PresetError(f"{where}: min {low} is above max {high}")

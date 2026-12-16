@@ -8,7 +8,9 @@ from bikefit.analysis import Analysis, KeyFrame, MeasuredStroke, SampleFrame
 from bikefit.calibration import Calibration, Point
 from bikefit.metrics import Metric
 from bikefit.presets import Preset, Range
+from bikefit.profile import Discipline, Profile
 from bikefit.report import render_report
+from bikefit.setup_snapshot import Setup
 from bikefit.strokes import Stroke
 from bikefit.tracking import Joint, Landmark, TrackerInfo
 from bikefit.video import Clip
@@ -161,6 +163,7 @@ def test_report_classifies_each_median_against_the_preset() -> None:
         Metric.KNEE_BDC: Range(10, 20),
         Metric.TORSO: Range(5, 9.5),
         Metric.ELBOW: Range(1, 2),
+        Metric.KOPS: Range(-10, 10),
     }
     preset = Preset(name="mine", description="Test <targets>", ranges=ranges)
 
@@ -175,6 +178,10 @@ def test_report_classifies_each_median_against_the_preset() -> None:
     assert "<td>9.5°</td><td>5&ndash;9.5°</td><td>within</td>" in html
     assert "<td>1&ndash;2°</td><td>above</td>" in html
     assert "<td>Ankle range</td><td>9.5°</td><td>9.5°</td><td>none</td><td></td>" in html
+    assert (
+        "<td>KOPS offset</td><td>9.5 mm</td><td>9.5 mm</td><td>-10&ndash;10 mm</td><td>within</td>"
+        in html
+    )
 
 
 def test_report_classifies_the_median_as_shown() -> None:
@@ -190,6 +197,106 @@ def test_report_classifies_the_median_as_shown() -> None:
         "<td>Knee angle at BDC</td><td>150.0°</td><td>0.0°</td>"
         "<td>140&ndash;150°</td><td>within</td>" in html
     )
+
+
+MEASURED_SETUP = Setup(test_power_w=180, crank_length_mm=172.5, camera_distance_mm=3000)
+
+
+@pytest.mark.parametrize(
+    ("setup", "kops_in_strokes", "note"),
+    [
+        (
+            MEASURED_SETUP,
+            True,
+            "The KOPS offset is the knee ahead (+) or behind (-) the pedal spindle at 3 o'clock.",
+        ),
+        (
+            dataclasses.replace(MEASURED_SETUP, camera_distance_mm=None),
+            False,
+            "The KOPS offset needs camera distance in the setup.",
+        ),
+        (
+            dataclasses.replace(MEASURED_SETUP, crank_length_mm=None, camera_distance_mm=None),
+            False,
+            "The KOPS offset needs crank length and camera distance in the setup.",
+        ),
+        (
+            MEASURED_SETUP,
+            False,
+            "No KOPS offset: the knee was unsure at 3 o'clock in every stroke.",
+        ),
+    ],
+)
+def test_report_says_what_the_kops_offset_is_or_why_there_is_none(
+    setup: Setup, kops_in_strokes: bool, note: str
+) -> None:  # FR-18, AC-18
+    clip = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
+    analysis = strokes_analysis(detected=20, usable=20)
+    if not kops_in_strokes:
+        analysis = dataclasses.replace(
+            analysis,
+            usable=tuple(
+                MeasuredStroke(
+                    u.stroke, {m: v for m, v in u.metrics.items() if m is not Metric.KOPS}
+                )
+                for u in analysis.usable
+            ),
+        )
+
+    html = render_report(clip, analysis, None, None, setup=setup)
+
+    assert note in html
+    assert ("<td>KOPS offset</td>" in html) == kops_in_strokes
+
+
+@pytest.mark.parametrize(
+    ("with_kops", "note"),
+    [
+        (
+            16,
+            "pedal spindle at 3 o'clock, over 16 of these strokes: the knee was unsure at "
+            "3 o'clock in the rest.</p>",
+        ),
+        (
+            14,
+            "over 14 of these strokes: the knee was unsure at 3 o'clock in the rest. "
+            "Under 15 strokes, its median is low-confidence (FR-21).</p>",
+        ),
+    ],
+)
+def test_report_says_when_the_kops_offset_covers_fewer_strokes(
+    with_kops: int, note: str
+) -> None:  # FR-18, FR-21
+    clip = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
+    analysis = strokes_analysis(detected=20, usable=20)
+    analysis = dataclasses.replace(
+        analysis,
+        usable=tuple(
+            u
+            if i < with_kops
+            else MeasuredStroke(
+                u.stroke, {m: v for m, v in u.metrics.items() if m is not Metric.KOPS}
+            )
+            for i, u in enumerate(analysis.usable)
+        ),
+    )
+
+    html = render_report(clip, analysis, None, None, setup=MEASURED_SETUP)
+
+    assert note in html
+    assert "Over 20 usable strokes." in html
+
+
+def test_report_says_a_camera_distance_inside_the_body_plane_is_unusable() -> None:
+    clip = Clip(path=Path("ride.mov"), fps=240, width=160, height=90, timestamps_s=(0.0, 15.0))
+    in_cm = dataclasses.replace(MEASURED_SETUP, camera_distance_mm=300)
+    rider = Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", "", hip_width_mm=620)
+
+    html = render_report(
+        clip, strokes_analysis(detected=20, usable=20), None, None, setup=in_cm, profile=rider
+    )
+
+    assert "The KOPS offset needs a camera distance above 310 mm; check it's in mm." in html
 
 
 def test_report_without_a_preset_has_no_target_columns() -> None:

@@ -61,7 +61,7 @@ def _section(metric: Metric, history: History, preset: Preset | None) -> str:
     named = (
         ""
         if target is None
-        else f'<p class="target">Target {target.low:g} to {target.high:g}°</p>\n'
+        else f'<p class="target">Target {target.low:g} to {target.high:g}{metric.suffix}</p>\n'
     )
     return f"<h2>{escape(metric.value)}</h2>\n{named}{_chart(metric, history, target)}"
 
@@ -77,7 +77,7 @@ def _chart(metric: Metric, history: History, target: Range | None) -> str:
     values = [p[2] for p in points] + ([] if target is None else [target.low, target.high])
     low, high = min(values), max(values)
     pad = max(1.0, (high - low) * 0.1)
-    # Whole-degree bounds, so the axis labels name the chart's edges exactly.
+    # Whole-unit bounds, so the axis labels name the chart's edges exactly.
     low, high = math.floor(low - pad), math.ceil(high + pad)
     span = max(len(history) - 1, 1)
 
@@ -95,9 +95,9 @@ def _chart(metric: Metric, history: History, target: Range | None) -> str:
     dots = "\n".join(
         f'<g class="point"><circle class="hit" cx="{x(i):.1f}" cy="{y(v):.1f}" r="12"/>'
         f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="4">'
-        f"<title>{created_at:%Y-%m-%d %H:%M}: {v:.1f}°</title></circle>"
+        f"<title>{created_at:%Y-%m-%d %H:%M}: {metric.shown(v)}</title></circle>"
         f'<text class="value" x="{x(i):.1f}" y="{y(v) - 8:.1f}" text-anchor="middle">'
-        f"{v:.1f}°</text></g>"
+        f"{metric.shown(v)}</text></g>"
         for i, created_at, v in points
     )
     crowded = len(history) > 1 and (WIDTH - LEFT - RIGHT) / span < MIN_LABEL_GAP
@@ -106,8 +106,8 @@ def _chart(metric: Metric, history: History, target: Range | None) -> str:
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" '
         f"{'class="crowded" ' if crowded else ''}"
         f'role="img" aria-label="{escape(metric.value)} by test">\n'
-        f'<text x="4" y="{TOP + 4}">{high:.0f}°</text>\n'
-        f'<text x="4" y="{HEIGHT - BOTTOM}">{low:.0f}°</text>\n'
+        f'<text x="4" y="{TOP + 4}">{high:.0f}{metric.suffix}</text>\n'
+        f'<text x="4" y="{HEIGHT - BOTTOM}">{low:.0f}{metric.suffix}</text>\n'
         f'<text x="{LEFT}" y="{HEIGHT - 8}">{first:%Y-%m-%d}</text>\n'
         f'<text x="{WIDTH - RIGHT}" y="{HEIGHT - 8}" text-anchor="end">{last:%Y-%m-%d}</text>\n'
         f'{band}<polyline points="{line}"/>\n{dots}\n</svg>'

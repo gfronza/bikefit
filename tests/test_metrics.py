@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 import pytest
 
 from bikefit.calibration import Calibration, Point
+from bikefit.kops import KopsGeometry
 from bikefit.metrics import (
     KeyFrames,
     Metric,
@@ -102,7 +103,7 @@ def test_computes_every_metric_from_known_joint_positions(
         Metric.ANKLE_BDC: 100.0,
         Metric.ANKLE_RANGE: 65.0,
     }
-    assert set(metrics) == set(Metric)
+    assert set(metrics) == set(Metric) - {Metric.KOPS}  # it needs a calibration
     for metric, value in expected.items():
         assert metrics[metric] == pytest.approx(value, abs=0.5), metric
 
@@ -288,6 +289,66 @@ def test_ankle_range_leaves_out_unsure_samples(joint: Joint) -> None:
     wild = {at(k): unsure(SWING[at(k)], joint) for k in range(50, 53)}
 
     assert swing_ankle_range(wild) == pytest.approx(20.0, abs=0.1)
+
+
+# Facing image left, 1 mm per pixel, no perspective: the BB 216.5 mm behind the 3 o'clock
+# knee (250 mm of thigh at 30° below forward, from the hip above the BB).
+KOPS = KopsGeometry(
+    bb=(HIP[0], 600.0),
+    forward=(FORWARD, 0.0),
+    centre=(0.0, 0.0),
+    mm_per_px=1.0,
+    crank_mm=172.5,
+    camera_distance_mm=3000.0,
+    body_offset_mm=0.0,
+)
+
+
+def shifted_forward(pose: Pose, px: float) -> Pose:
+    return {j: Landmark(p.x + FORWARD * px, p.y, p.visibility) for j, p in pose.items()}
+
+
+# Mid-stroke, a 3 o'clock frame 1 px ahead of every other, so it is this stroke's 3 o'clock.
+THREE_OCLOCK = at(50)
+AHEAD = shifted_forward(TURN[1], 1.0)
+
+
+def test_kops_is_the_knee_against_the_spindle_at_3_oclock() -> None:  # FR-18
+    frames = [AHEAD if i == THREE_OCLOCK else pose for i, pose in enumerate(LONG_FRAMES)]
+
+    measured = stroke_metrics(LONG_TIMESTAMPS, frames, LONG_STROKE, kops=KOPS)
+
+    assert measured is not None
+    metrics, key = measured
+    assert key.three_oclock == THREE_OCLOCK
+    # The knee is 216.5 + 1 mm ahead of the BB, the spindle 172.5 mm.
+    assert metrics[Metric.KOPS] == pytest.approx(45.0, abs=0.01)
+
+
+def test_a_stroke_whose_knee_is_unsure_at_3_oclock_keeps_its_angles_but_not_kops() -> None:
+    frames = [
+        unsure(AHEAD, Joint.KNEE) if i == THREE_OCLOCK else pose
+        for i, pose in enumerate(LONG_FRAMES)
+    ]
+
+    measured = stroke_metrics(LONG_TIMESTAMPS, frames, LONG_STROKE, kops=KOPS)
+
+    assert measured is not None
+    assert set(measured[0]) == set(Metric) - {Metric.KOPS}
+
+
+def test_summarizes_a_metric_over_the_strokes_that_have_it() -> None:
+    per_stroke = [
+        {Metric.KNEE_BDC: 140.0, Metric.KOPS: 10.0},
+        {Metric.KNEE_BDC: 142.0},
+        {Metric.KNEE_BDC: 144.0, Metric.KOPS: 20.0},
+    ]
+
+    summary = summarize(per_stroke)
+
+    assert summary[Metric.KNEE_BDC] == Summary(median=142.0, iqr=2.0)
+    assert summary[Metric.KOPS] == Summary(median=15.0, iqr=5.0)
+    assert Metric.TORSO not in summary
 
 
 def test_summarizes_each_metric_as_median_and_interquartile_range() -> None:

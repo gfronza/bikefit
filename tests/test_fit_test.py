@@ -54,6 +54,27 @@ def test_a_setup_allows_a_downward_stem_no_spacers_and_unknown_fields() -> None:
     assert setup.stem_length_mm is None
 
 
+def test_a_setup_with_crank_length_and_camera_distance_gets_a_kops_offset(
+    tmp_path: Path,
+) -> None:  # FR-18
+    install_presets(tmp_path)
+
+    record = analyze_for_test(
+        read_clip(FIXTURES / "hevc_240fps_dropped.mov"),
+        BIKE,
+        Setup(test_power_w=200, crank_length_mm=172.5, camera_distance_mm=3000),
+        CALIBRATION,
+        PROFILE,
+        None,
+        tmp_path,
+        track_with=lambda side: nullcontext(CirclingAnkleTracker()),
+        now=lambda: NOW,
+    )
+
+    assert set(record.metrics) == set(Metric)
+    assert "The KOPS offset is the knee ahead (+)" in record.report_html
+
+
 def test_analyzes_a_clip_against_the_bikes_preset(tmp_path: Path) -> None:
     install_presets(tmp_path)
     clip = read_clip(FIXTURES / "hevc_240fps_dropped.mov")
@@ -76,7 +97,7 @@ def test_analyzes_a_clip_against_the_bikes_preset(tmp_path: Path) -> None:
     assert record.tracker == INFO
     assert (record.detected_strokes, record.usable_strokes) == (3, 3)
     assert record.cadence_rpm == pytest.approx(120, abs=1)
-    assert set(record.metrics) == set(Metric)
+    assert set(record.metrics) == set(Metric) - {Metric.KOPS}  # no crank length or distance
     assert "<dt>Targets</dt><dd>gravel: " in record.report_html
     assert "1067 mm wheelbase" in record.report_html
     # The fake rider pedals at 120 rpm and the test ran at 200 W, off a 90 rpm / 180 W profile.

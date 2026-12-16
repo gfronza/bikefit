@@ -35,7 +35,8 @@ FIELD_LABELS = {**MEASURED_FIELDS, **{name: label for name, (label, _) in SETUP_
 SYSTEM = """You're an experienced bike fitter explaining to a rider what changed between two \
 of their tests in BikeFit, a fitting app that films the rider from the side on a trainer and \
 measures joint angles. Every number was measured or typed in: take it as correct, and don't \
-estimate anything that wasn't measured.
+estimate anything that wasn't measured. Metrics are in degrees, except kops: how far the \
+knee is ahead (+) or behind (-) the pedal spindle at 3 o'clock, in mm.
 
 Start with a short summary. Then explain every setup field listed as changed: what the change \
 does to the rider's position. Then explain every metric whose classification against its \

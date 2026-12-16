@@ -3,6 +3,8 @@
 # Edit freely: changes apply the next time a report is generated.
 # Evidence: S = sourced, P = partly sourced, R = reasoned default; see docs/preset-ranges.md.
 # Shoulder and elbow are advisory: side-view 2D distorts arm angles.
+# No kops range yet: add kops: [min, max] in mm, the knee ahead (+) or behind (-) the
+# pedal spindle at 3 o'clock, to classify it.
 description: "Drop-bar gravel position: road saddle height, a little more upright."
 ranges:
   knee_bdc: [140, 150]  # S
