@@ -182,11 +182,15 @@ class LiveView(QWidget):
             )
         )
         self.meter.shown(frame.captured_s, frame.pose is not None)
+        self._frame_shown(frame)
         latency = self.meter.latencies_ms[-1]
         rider = "" if frame.pose is not None else "; rider not found"
         self.status.setText(
             f"{self.meter.rate_fps():.0f} fps shown, {latency:.0f} ms behind{rider}"
         )
+
+    def _frame_shown(self, frame: LiveFrame) -> None:
+        """On the UI thread, for each frame shown; for views that follow the rider."""
 
     def _check_feed(self) -> None:
         """A stalled iPhone mustn't leave a frozen frame that looks live."""

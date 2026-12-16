@@ -39,6 +39,7 @@ from bikefit.guided_view import GuidedTest
 from bikefit.guides import GUIDES
 from bikefit.live_view import LiveView
 from bikefit.metrics import Metric, Summary
+from bikefit.position import RiderPosition, position_of
 from bikefit.presets import install_presets
 from bikefit.profile import Discipline, Profile
 from bikefit.recommendations import Recommendations
@@ -1797,6 +1798,11 @@ def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
     assert test.setup.test_power_w == 180
     assert test.calibration.points == CLICKS
     assert test.calibration.frame_size == (1920, 1440)
+    # FR-13 amendment: where the fake rider sat and held the bar while recording.
+    rider = fakes.tracker.track(still, 0.0)
+    assert rider is not None
+    assert test.position == position_of([rider], test.calibration)
+    assert test.position is not None and test.position.hands_up_mm is not None
     assert -2 < test.calibration.frame_s < 0  # the still came just before the capture
     assert page.calibration_label.text().startswith(
         "Calibrated on a still taken before the capture: "
@@ -1827,6 +1833,13 @@ def test_a_guided_test_calibrates_warms_up_records_and_saves_itself(
     # The still to calibrate on is the camera's own frame, without the line-up.
     still = fakes.clicked_frames[1]
     assert (still[:, :, 1:] == 0).all() and (still[1:, :, 0] == 255).all()
+    wait_for(lambda: view.step.text().startswith("Step 2 of 3"))
+    view.action.click()
+    # The same fake rider, so the seat and hands match the last test's.
+    assert view.step.text() == (
+        "Warm-up: 0:01 left at 180 W. Recording starts on its own.\n"
+        "Seat: as in your last test.\nHands: as in your last test."
+    )
     view.close()
 
 
@@ -2073,3 +2086,96 @@ def test_a_calibration_keeps_the_imported_frames_size(
     clip = read_clip(fakes.clip)
     ((_, test),) = storage.load_tests(bike_id).items()
     assert test.calibration.frame_size == (clip.width, clip.height)
+
+
+class NoRiderTracker(CirclingAnkleTracker):
+    @override
+    def track(self, frame: MatLike, timestamp_s: float) -> Pose | None:
+        return None
+
+
+def a_guided_view(
+    fakes: Fakes, cameras: list[FakeCamera], tmp_path: Path, **kwargs: Any
+) -> GuidedTest:
+    def make_camera(on_frame: FrameHandler) -> FakeCamera:
+        cameras.append(FakeCamera(on_frame, count=100_000))
+        return cameras[-1]
+
+    view = GuidedTest(
+        Side.LEFT,
+        1067.0,
+        180,
+        Durations(warm_up_s=60, capture_s=30),
+        tmp_path / "guided.mov",
+        fakes.click,
+        make_camera,
+        fakes.track_with,
+        **kwargs,
+    )
+    view.show()
+    view.start()
+    wait_for(view.action.isEnabled)
+    return view
+
+
+def test_a_warm_up_without_the_rider_tracked_says_so(
+    fakes: Fakes, tmp_path: Path
+) -> None:  # FR-13 amendment
+    fakes.tracker = NoRiderTracker()
+    cameras: list[FakeCamera] = []
+    view = a_guided_view(
+        fakes, cameras, tmp_path, position_before=RiderPosition(-30.0, -15.0, 20.0)
+    )
+    view.action.click()
+    wait_for(lambda: view.step.text().startswith("Step 2 of 3"))
+
+    view.action.click()
+
+    assert view.step.text().endswith(
+        "Recording starts on its own.\nSeat and hands: not tracked yet."
+    )
+    view.close()
+    cameras[0].stop()
+
+
+def test_clicks_that_cant_calibrate_ask_again_before_the_warm_up(
+    fakes: Fakes, tmp_path: Path
+) -> None:
+    fakes.clicks = {**CLICKS, Point.FRONT_AXLE: CLICKS[Point.REAR_AXLE]}
+    cameras: list[FakeCamera] = []
+    view = a_guided_view(fakes, cameras, tmp_path)
+
+    view.action.click()
+    wait_for(lambda: view.step.text().startswith("Not calibrated"))
+
+    assert view.step.text().startswith(
+        "Not calibrated: the two axle points are the same pixel. Step 1 of 3:"
+    )
+    assert view.action.text() == "Calibrate"
+    view.close()
+    cameras[0].stop()
+
+
+def test_an_imported_test_after_a_guided_one_has_no_rider_position(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-13 amendment: only a guided capture records one
+    bike_id = storage.add_bike(TERRAVOX)
+    storage.save_profile(Profile(1700, 800, 90, 180, Discipline.GRAVEL, "", ""))
+    storage.set_durations(Durations(warm_up_s=0, capture_s=30))
+    page = guided_page(storage, data_dir, fakes, [], [])
+    page.guided_button.click()
+    view = guided_view()
+    wait_for(view.action.isEnabled)
+    view.action.click()
+    wait_for(lambda: view.step.text().startswith("Step 2 of 3"))
+    view.action.click()
+    wait_for(lambda: page.status.text().startswith("Saved"))
+    wait_for(page.guided_button.isEnabled)
+
+    imported_and_calibrated(page)
+    page.analyze_button.click()
+    wait_idle(page)
+
+    guided, imported = storage.load_tests(bike_id).values()
+    assert guided.position is not None
+    assert imported.position is None

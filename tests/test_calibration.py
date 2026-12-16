@@ -232,3 +232,15 @@ def test_a_calibration_keeps_the_size_of_the_frame_it_was_clicked_on(tmp_path: P
     # Older calibrations don't record it.
     legacy = json.loads(calibration_to_json(Calibration(BIKE, wheelbase_mm=1000.0, frame_s=0.0)))
     assert "frame_size" not in legacy
+
+
+@pytest.mark.parametrize("degrees", [0.0, 2.0, -3.0])
+def test_an_offset_is_along_road_horizontal_and_vertical(degrees: float) -> None:
+    calibration = Calibration(tilted(degrees), wheelbase_mm=1000.0, frame_s=0.0)
+    (fx, fy), (ux, uy) = calibration.forward, calibration.up
+    nose_x, nose_y = BIKE[Point.SADDLE_NOSE]
+    # 30 mm ahead of and 20 mm above the saddle nose, at 1 mm per pixel.
+    pixel = (nose_x + 30 * fx + 20 * ux, nose_y + 30 * fy + 20 * uy)
+
+    assert calibration.offset_mm(pixel, Point.SADDLE_NOSE) == pytest.approx((30.0, 20.0))
+    assert uy < 0  # up the image

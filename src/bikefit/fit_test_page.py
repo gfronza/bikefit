@@ -56,6 +56,7 @@ from bikefit.guided_view import GuidedCapture, GuidedTest
 from bikefit.live import LineUp
 from bikefit.live_view import CameraFactory, LiveView
 from bikefit.mediapipe_tracker import MediaPipeTracker
+from bikefit.position import RiderPosition
 from bikefit.presets import Preset, load_preset
 from bikefit.recommendations import Recommendations
 from bikefit.report import complete_report, key_frames
@@ -124,6 +125,8 @@ class FitTestPage(QWidget):
         self._reveal = reveal
         self._clip: Clip | None = None
         self._calibration: Calibration | None = None
+        self._position: RiderPosition | None = None
+        """From the guided capture the page's calibration came with."""
         self._job: Job | None = None
         # What the page last filled in itself, so a refresh never overwrites the rider's typing.
         self._prefilled_wheelbase = ""
@@ -297,6 +300,7 @@ class FitTestPage(QWidget):
 
     def analyze_and_save(self) -> None:
         clip, calibration, bike_id = self._clip, self._calibration, self.bike.currentData()
+        position = self._position
         assert clip is not None and calibration is not None and bike_id is not None
         try:
             setup = self.setup_fields.setup()
@@ -332,7 +336,9 @@ class FitTestPage(QWidget):
 
         def save(result: object) -> None:
             record, clip_file = cast(tuple[AnalysisRecord, str], result)
-            test = FitTest(bike_id, created_at, clip.path.name, clip_file, setup, calibration)
+            test = FitTest(
+                bike_id, created_at, clip.path.name, clip_file, setup, calibration, position
+            )
             try:
                 test_id = self._storage.add_test(test, record)
             except StorageError as err:
@@ -562,6 +568,7 @@ class FitTestPage(QWidget):
             self._make_camera,
             self._track_with,
             self._line_up(bike_id),
+            self._position_before(bike_id),
         )
         view.captured.connect(self._guided_captured)
         self._open_live(view)
@@ -574,7 +581,7 @@ class FitTestPage(QWidget):
 
         def read(clip: object) -> None:
             self._clip_read(clip)
-            self._calibration = result.calibration
+            self._calibration, self._position = result.calibration, result.position
             self._show_calibration("on a still taken before the capture")
             self.analyze_and_save()
 
@@ -586,6 +593,11 @@ class FitTestPage(QWidget):
         assert bike_id is not None, "the button needs a bike"
         side = self._storage.load_bikes()[bike_id].side
         self._open_live(LiveView(side, self._make_camera, self._track_with, self._line_up(bike_id)))
+
+    def _position_before(self, bike_id: int) -> RiderPosition | None:
+        """FR-13 amendment: from the bike's latest test that recorded one."""
+        tests = self._storage.load_tests(bike_id).values()
+        return next((t.position for t in reversed(tests) if t.position is not None), None)
 
     def _line_up(self, bike_id: int) -> LineUp | None:
         """FR-12 amendment: the bike's latest test, to put the camera back where it was."""
@@ -819,6 +831,7 @@ class FitTestPage(QWidget):
 
     def _drop_calibration(self) -> None:
         self._calibration = None
+        self._position = None
         self.calibration_label.setText("Not calibrated.")
         self._update_buttons()
 

@@ -15,6 +15,7 @@ from bikefit.comparison import FitTestSummary
 from bikefit.errors import StorageError
 from bikefit.kops import kops_geometry
 from bikefit.metrics import Metric, Summary, summarize
+from bikefit.position import RiderPosition
 from bikefit.presets import load_preset
 from bikefit.profile import Profile
 from bikefit.recommendations import Recommendations, fit_facts, recommend
@@ -56,6 +57,8 @@ class FitTest:
     """The stored copy, inside the clips folder; None once deleted (FR-37)."""
     setup: Setup
     calibration: Calibration
+    position: RiderPosition | None = None
+    """Where the rider sat and held the bar, from a guided capture (FR-13 amendment)."""
 
 
 def analyze_for_test(

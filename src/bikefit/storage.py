@@ -14,6 +14,7 @@ from bikefit.errors import StorageError
 from bikefit.fit_test import AnalysisRecord, FitTest
 from bikefit.guided import Durations
 from bikefit.metrics import Metric, Summary
+from bikefit.position import position_from_json, position_to_json
 from bikefit.profile import Discipline, Profile
 from bikefit.recommendations import Recommendations, from_json, to_json
 from bikefit.setup_snapshot import Setup
@@ -111,6 +112,7 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
     ),
     ("ALTER TABLE profile ADD COLUMN hip_width_mm INTEGER",),
     ("ALTER TABLE test ADD COLUMN camera_distance_mm REAL",),
+    ("ALTER TABLE test ADD COLUMN position TEXT",),
 )
 GEOMETRY_COLUMNS = ", ".join(field.name for field in fields(Geometry))
 SETUP_COLUMNS = ", ".join(field.name for field in fields(Setup))
@@ -217,7 +219,7 @@ class Storage:
             with self._db:
                 cursor = self._db.execute(
                     f"INSERT INTO test (bike_id, created_at, clip_name, clip_file, {SETUP_COLUMNS},"
-                    f" calibration) VALUES ({', '.join('?' * (5 + len(fields(Setup))))})",
+                    f" calibration, position) VALUES ({', '.join('?' * (6 + len(fields(Setup))))})",
                     (
                         test.bike_id,
                         test.created_at.isoformat(),
@@ -225,6 +227,7 @@ class Storage:
                         test.clip_file,
                         *astuple(test.setup),
                         calibration_to_json(test.calibration),
+                        None if test.position is None else position_to_json(test.position),
                     ),
                 )
                 assert cursor.lastrowid is not None
@@ -279,12 +282,12 @@ class Storage:
         """A bike's tests by id, oldest first."""
         with self._db:
             rows = self._db.execute(
-                f"SELECT id, created_at, clip_name, clip_file, {SETUP_COLUMNS}, calibration"
-                " FROM test WHERE bike_id = ? ORDER BY id",
+                f"SELECT id, created_at, clip_name, clip_file, {SETUP_COLUMNS}, calibration,"
+                " position FROM test WHERE bike_id = ? ORDER BY id",
                 (bike_id,),
             ).fetchall()
         tests = {}
-        for test_id, created_at, clip_name, clip_file, *setup, calibration in rows:
+        for test_id, created_at, clip_name, clip_file, *setup, calibration, position in rows:
             tests[test_id] = FitTest(
                 bike_id=bike_id,
                 created_at=datetime.fromisoformat(created_at),
@@ -292,6 +295,7 @@ class Storage:
                 clip_file=clip_file,
                 setup=Setup(*setup),
                 calibration=calibration_from_json(calibration, f"test {test_id}'s calibration"),
+                position=None if position is None else position_from_json(position),
             )
         return tests
 

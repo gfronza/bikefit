@@ -11,6 +11,7 @@ from bikefit.calibration import Calibration, Point
 from bikefit.errors import ProfileError, StorageError
 from bikefit.fit_test import AnalysisRecord, FitTest
 from bikefit.metrics import Metric, Summary
+from bikefit.position import RiderPosition
 from bikefit.profile import Discipline, Profile
 from bikefit.setup_snapshot import Setup
 from bikefit.storage import Storage
@@ -265,6 +266,17 @@ def test_a_test_and_its_analysis_survive_reopening_the_database(tmp_path: Path) 
     with Storage(path) as storage:
         assert storage.load_tests(bike) == {test_id: a_test(bike)}
         assert storage.latest_analysis(test_id) == ANALYSIS
+
+
+def test_a_guided_tests_rider_position_round_trips(tmp_path: Path) -> None:
+    path = tmp_path / "bikefit.db"
+    test = dataclasses.replace(a_test(0), position=RiderPosition(-30.5, -15.0, None))
+    with Storage(path) as storage:
+        test = dataclasses.replace(test, bike_id=storage.add_bike(TERRAVOX))
+        test_id = storage.add_test(test, ANALYSIS)
+
+    with Storage(path) as storage:
+        assert storage.load_tests(test.bike_id)[test_id].position == test.position
 
 
 def test_a_test_without_usable_strokes_or_a_stored_clip_round_trips(tmp_path: Path) -> None:

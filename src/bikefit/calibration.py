@@ -100,12 +100,21 @@ class Calibration:
         )
 
     @property
-    def measurements(self) -> BikeMeasurements:
+    def up(self) -> Pixel:
+        """Unit vector along road vertical, pointing up the image (image y grows downwards)."""
         forward = self.forward
-        # Road vertical, pointing up the image (image y grows downwards).
         up = (forward[1], -forward[0])
-        if up[1] > 0:
-            up = (-up[0], -up[1])
+        return (-up[0], -up[1]) if up[1] > 0 else up
+
+    def offset_mm(self, pixel: Pixel, origin: Point) -> tuple[float, float]:
+        """How far `pixel` is ahead of and above a clicked point, in mm at the bike plane."""
+        dx, dy = pixel[0] - self.points[origin][0], pixel[1] - self.points[origin][1]
+        (fx, fy), (ux, uy) = self.forward, self.up
+        return (dx * fx + dy * fy) * self.mm_per_px, (dx * ux + dy * uy) * self.mm_per_px
+
+    @property
+    def measurements(self) -> BikeMeasurements:
+        forward, up = self.forward, self.up
 
         def along(axis: Pixel, start: Point, end: Point) -> float:
             (x0, y0), (x1, y1) = self.points[start], self.points[end]

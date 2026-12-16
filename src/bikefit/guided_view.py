@@ -2,7 +2,7 @@
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import cast, override
 
@@ -11,17 +11,18 @@ from PySide6.QtCore import QTimer, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout
 
-from bikefit.calibration import Calibration, Pixel, Point
+from bikefit.calibration import Calibration
 from bikefit.calibration_view import PointClicker
 from bikefit.camera import ContinuityCamera
-from bikefit.errors import CameraError
+from bikefit.errors import CalibrationError, CameraError
 from bikefit.fit_test import TrackerFactory
 from bikefit.guided import Durations
-from bikefit.live import LineUp
+from bikefit.live import LineUp, LiveFrame
 from bikefit.live_view import CameraFactory, LiveView
 from bikefit.mediapipe_tracker import MediaPipeTracker
+from bikefit.position import PositionWindow, RiderPosition, cues, position_of
 from bikefit.recorder import Recorded
-from bikefit.tracking import Side
+from bikefit.tracking import Pose, Side
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,9 +30,12 @@ class GuidedCapture:
     calibration: Calibration
     """From a still taken before the capture, so its `frame_s` is negative."""
     recorded: Recorded
+    position: RiderPosition | None = None
+    """Where the rider sat and held the bar while recording (FR-13 amendment)."""
 
 
 TICK_S = 1.0
+MAX_CAPTURED_POSES = 60 * 600  # ten minutes at 60 fps
 # The camera's clock ends a recording; if its frames stop coming, this many seconds past the
 # end the window gives up instead of telling the rider to keep pedalling for good.
 GRACE_S = 5
@@ -59,6 +63,7 @@ class GuidedTest(LiveView):
         make_camera: CameraFactory = ContinuityCamera,
         track_with: TrackerFactory = MediaPipeTracker,
         line_up: LineUp | None = None,
+        position_before: RiderPosition | None = None,
     ) -> None:
         super().__init__(side, make_camera, track_with, line_up)
         self.setWindowTitle("BikeFit guided test")
@@ -67,9 +72,12 @@ class GuidedTest(LiveView):
         self._durations = durations
         self._recording = recording
         self._click = click
-        self._points: dict[Point, Pixel] = {}
+        self._position_before = position_before
+        self._calibration: Calibration | None = None
         self._still_s = 0.0
-        self._frame_size = (0, 0)
+        self._recent = PositionWindow()
+        self._captured_poses: list[Pose] | None = None
+        """Collected only while recording."""
         self._recording_from_s = 0.0
         self._left_s = 0
         self._gave_up = False
@@ -108,9 +116,16 @@ class GuidedTest(LiveView):
         if (points := self._click(frame)) is None:
             self._ask_to_calibrate("Calibration closed before saving. ")
             return
-        self._points, self._still_s = points, captured_s
         height, width = frame.shape[:2]
-        self._frame_size = (width, height)
+        try:
+            # Its still's time is set once the recording's start is known.
+            self._calibration = Calibration(
+                points, self._wheelbase_mm, 0.0, frame_size=(width, height)
+            )
+        except CalibrationError as err:
+            self._ask_to_calibrate(f"Not calibrated: {err}. ")
+            return
+        self._still_s = captured_s
         self.step.setText(
             f"Step 2 of 3: set the trainer to ERG at {self._power_w} W, get on and start "
             "pedalling, then press Start warm-up."
@@ -132,8 +147,24 @@ class GuidedTest(LiveView):
     def _show_warm_up(self) -> None:
         self.step.setText(
             f"Warm-up: {minutes(self._left_s)} left at {self._power_w} W. "
-            "Recording starts on its own."
+            "Recording starts on its own." + self._position_cues()
         )
+
+    def _position_cues(self) -> str:
+        """FR-13 amendment: sit and hold the bar as in the bike's last test."""
+        if self._position_before is None or self._calibration is None:
+            return ""
+        now = self._recent.position(self._calibration)
+        lines = [] if now is None else cues(now, self._position_before)
+        return "\n" + ("\n".join(lines) if lines else "Seat and hands: not tracked yet.")
+
+    @override
+    def _frame_shown(self, frame: LiveFrame) -> None:
+        if frame.pose is None:
+            return
+        self._recent.add(frame.pose, frame.captured_s)
+        if self._captured_poses is not None and len(self._captured_poses) < MAX_CAPTURED_POSES:
+            self._captured_poses.append(frame.pose)
 
     def _tick(self) -> None:
         self._left_s -= 1
@@ -149,6 +180,7 @@ class GuidedTest(LiveView):
     def _record(self) -> None:
         self.action.setText("Recording")
         self._left_s = self._durations.capture_s
+        self._captured_poses = []
         self._recording_from_s = time.perf_counter()
         try:
             self.record(self._recording, self._durations.capture_s, self._recorded.emit)
@@ -190,13 +222,12 @@ class GuidedTest(LiveView):
             self.step.setText(f"Recording failed: {result}. Close this window and start again.")
             return
         assert isinstance(result, Recorded)
+        assert self._calibration is not None, "recording starts only once calibrated"
         # The still came before the capture; the clip's own frames hide the saddle under the rider.
-        calibration = Calibration(
-            self._points,
-            self._wheelbase_mm,
-            round(self._still_s - self._recording_from_s, 2),
-            frame_size=self._frame_size,
+        calibration = replace(
+            self._calibration, frame_s=round(self._still_s - self._recording_from_s, 2)
         )
+        position = position_of(self._captured_poses or [], calibration)
         self.step.setText(f"Recorded {result.frames} frames. The Test tab analyzes them now.")
-        self.captured.emit(GuidedCapture(calibration, result))
+        self.captured.emit(GuidedCapture(calibration, result, position))
         self.close()
