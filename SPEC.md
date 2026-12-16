@@ -195,6 +195,16 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
 
 - **FR-12:** The system shall show a live camera view with the filmed-side skeleton drawn over
   it, plus rolling knee, hip and torso angles.
+  - Amended 2026-12-16: the live view, including the guided test's, also draws the six
+    calibration points and the axle line of the bike's latest test over the feed, and names
+    that test's date and camera distance, so the rider can put the camera back where it was by
+    lining the bike up with them. Points are scaled from the size of the frame they were
+    clicked on to the live frame; calibrations from before this change don't record that size
+    and are drawn as clicked on a frame the live frame's size, which guided tests' are. The
+    drawing is on the view only, never on calibration stills or recordings, and every test is
+    still calibrated from its own clicks. Reason: between the rider's 2026-12-15 and
+    2026-12-16 tests the camera moved, and knee angle at BDC read 4.4° lower at the same
+    saddle height.
 - **FR-13:** The system shall run a guided test sequence:
   1. calibration
   2. a warm-up timer (default 120 s)
@@ -574,6 +584,9 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   filmed-side skeleton and rolling angles are drawn on every displayed frame. The measured display
   rate and latency meet NFR-1.
   - Amended 2026-12-15: the feed is 1920x1440 at 60 fps (see NFR-1).
+  - Amended 2026-12-16: given a bike whose latest test clicked its BB at (1000, 800) on a
+    1920x1440 frame, then a 960x720 live frame shows a line-up point at (500, 400) and names
+    that test's camera distance. Given a bike without tests, then no line-up is drawn.
 - **AC-13:** Given the default durations, when the guided sequence runs, then capture starts
   after 120 s of warm-up, stops on its own at 45 s, and the clip is saved. Given durations of
   60 s and 30 s, then the sequence uses them.
