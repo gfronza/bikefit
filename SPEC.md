@@ -278,6 +278,15 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   - Claude's recommendations
 - **FR-26:** The system shall show, for any test that has a previous test of the same bike, the
   change in every metric median and every setup field since that test.
+  - Amended 2026-12-15: the rider can also compare tests side by side. With 2 or 3 tests of one
+    bike selected, View report opens a page with one column per test, oldest first: its date,
+    setup and measured fields, each metric median against its target, and its BDC, TDC and
+    3 o'clock pictures. Each column after the first shows its changes from the column to its
+    left, with the power-mismatch warning (FR-22.b) when it applies. With one test selected,
+    View report opens that test's report, compared with the previous test as before. More than
+    3 can't be compared, since the pictures would no longer fit on screen. Reason: the rider
+    wanted to see a few tests' positions next to each other, not only each test against the
+    one before.
 - **FR-27:** The system shall warn when more than one setup field changed since the previous test
   of the same bike.
   - Amended 2026-12-14: a measured field (saddle height, setback, reach, drop) counts as changed
@@ -591,6 +600,10 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   every FR-25 section renders from that single file.
 - **AC-26:** Given two consecutive tests where saddle height rose 6 mm, then the comparison shows
   +6 mm on saddle height and the change in every metric median.
+  - Amended 2026-12-15: given 3 selected tests where saddle height rose 6 mm each time, then the
+    side-by-side page has 3 columns oldest first, the second and third each showing +6 mm on
+    saddle height, and each column has its BDC, TDC and 3 o'clock pictures. Given 4 selected
+    tests, View report is unavailable and says at most 3 can be compared.
 - **AC-27:** Given two setup fields changed since the previous test, then a multiple-change warning
   is shown. Given one changed field, no warning is shown.
 - **AC-28:** Given a bike with 5 tests, then each metric's trend chart has 5 points in test order.
