@@ -10,6 +10,7 @@ from bikefit.comparison import (
     MEASURED_FIELDS,
     SETUP_FIELDS,
     FitTestSummary,
+    combine,
     multiple_changes_warning,
     power_mismatch_warning,
 )
@@ -40,12 +41,14 @@ def render_report(
     *,
     setup: Setup | None = None,
     previous: FitTestSummary | None = None,
+    same_setup: Sequence[FitTestSummary] = (),
     clip_name: str | None = None,
     profile: Profile | None = None,
 ) -> str:
     """Render a self-contained HTML report: inline styles and images, nothing external.
 
-    With a setup and the bike's previous test, it also compares the two (FR-26). The clip is
+    With a setup and the bike's previous test, it also compares the two (FR-26), and combines
+    the medians of `same_setup`, the latest tests at this test's setup. The clip is
     shown as `clip_name`, the name the rider imported it under, when it differs from the file's.
     """
     shown_name = escape(clip_name or clip.path.name)
@@ -84,11 +87,14 @@ def render_report(
     flags.extend(extra_flags)
     flag = "\n".join(f'<p class="flag">{escape(text)}</p>' for text in flags)
     metrics = _metrics_table(analysis, preset, calibration is not None, setup, profile)
+    combined = _same_setup_section(analysis, same_setup, preset)
     snapshot = "" if setup is None else _setup_section(setup)
     comparison = (
         ""
         if setup is None or previous is None or calibration is None
-        else _comparison_section(analysis, setup, calibration.measurements, previous)
+        else _comparison_section(
+            analysis, setup, calibration.measurements, previous, bool(same_setup)
+        )
     )
     key_figures = "\n".join(
         figure(f"{frame.label}, {frame.timestamp_s:.2f} s", frame.jpeg)
@@ -123,6 +129,7 @@ img {{ width: 100%; }}
 </dl>
 <h2>Metrics</h2>
 {metrics}
+{combined}
 {snapshot}
 {comparison}
 {RECOMMENDATIONS_SLOT}
@@ -252,8 +259,40 @@ def _setup_section(setup: Setup) -> str:
     return f"<h2>Setup</h2>\n<table>\n{rows}\n</table>"
 
 
+def _same_setup_section(
+    analysis: Analysis, same_setup: Sequence[FitTestSummary], preset: Preset | None
+) -> str:
+    """FR-26 amendment: one run's median isn't enough to act on."""
+    if not same_setup or not analysis.usable:
+        return ""
+    medians = {m: s.median for m, s in summarize([u.metrics for u in analysis.usable]).items()}
+    combined = combine(same_setup, medians)
+    rows = "\n".join(
+        f"<tr><td>{escape(metric.value)}</td><td>{metric.shown(medians[metric])}</td>"
+        f"<td>{metric.shown(both.median)}</td>"
+        f"<td>{metric.shown(both.low)} to {metric.shown(both.high)}</td>"
+        f"{_target_cells(metric, both.median, preset)}</tr>"
+        for metric, both in combined.items()
+    )
+    dates = ", ".join(f"{test.created_at:%Y-%m-%d %H:%M}" for test in same_setup)
+    target_headers = "" if preset is None else "<th>Target</th><th>Combined vs target</th>"
+    return (
+        "<h2>Same setup</h2>\n"
+        f"<p>This setup was also tested {len(same_setup)} "
+        f"{'time' if len(same_setup) == 1 else 'times'} just before: {dates}. Each combined "
+        f"median is the median of the {len(same_setup) + 1} tests' medians; the range spans "
+        "them. Differences inside the range are run-to-run variation, not the setup.</p>\n"
+        "<table><tr><th>Metric</th><th>This test</th><th>Combined</th><th>Range</th>"
+        f"{target_headers}</tr>\n{rows}\n</table>"
+    )
+
+
 def _comparison_section(
-    analysis: Analysis, setup: Setup, measured: BikeMeasurements, previous: FitTestSummary
+    analysis: Analysis,
+    setup: Setup,
+    measured: BikeMeasurements,
+    previous: FitTestSummary,
+    same_setup: bool,
 ) -> str:
     warnings = [
         warning
@@ -304,7 +343,12 @@ def _comparison_section(
         "<h2>Since the previous test</h2>\n"
         + "".join(f'<p class="flag">{escape(warning)}</p>\n' for warning in warnings)
         + f"<p>Previous test: {previous.created_at:%Y-%m-%d %H:%M}.</p>\n"
-        "<table><tr><th>Setup</th><th>Previous</th><th>This test</th><th>Change</th></tr>\n"
+        + (
+            "<p>Same setup as the previous test: these differences are run-to-run variation.</p>\n"
+            if same_setup
+            else ""
+        )
+        + "<table><tr><th>Setup</th><th>Previous</th><th>This test</th><th>Change</th></tr>\n"
         f"{setup_rows}\n</table>\n"
         "<table><tr><th>Metric median</th><th>Previous</th><th>This test</th><th>Change</th></tr>\n"
         f"{metric_rows}\n</table>"

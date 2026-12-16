@@ -1312,6 +1312,46 @@ def test_a_re_analysis_gets_its_own_recommendations(
     assert len(storage.claude_calls()) == 2
 
 
+def test_tests_at_the_same_setup_are_combined_in_the_report_and_for_claude(
+    storage: Storage, data_dir: Path, fakes: Fakes
+) -> None:  # FR-26 and FR-29 amendments
+    save_api_key("sk-ant-test")
+    fakes.claude = FakeClaude(*(streamed(GOOD) for _ in range(4)))
+    bike_id = storage.add_bike(TERRAVOX)
+    page = page_for(storage, data_dir, fakes)
+    page.setup_fields.test_power_w.setValue(180)
+    page.setup_fields.measurements["stem_length_mm"].setText("100")
+    imported_and_calibrated(page)
+    page.analyze_button.click()
+    wait_idle(page)
+    page.setup_fields.measurements["stem_length_mm"].setText("90")
+    for _ in range(2):
+        page.analyze_button.click()
+        wait_idle(page)
+
+    _, second_id, third_id = storage.load_tests(bike_id)
+    assert "Same setup" not in storage.latest_analysis(second_id).report_html
+    third = storage.latest_analysis(third_id).report_html
+    assert "<h2>Same setup</h2>" in third
+    assert "also tested 1 time just before: 2026-12-14 09:30." in third
+    facts = [json.loads(fakes.claude.body(i)["messages"][0]["content"]) for i in range(3)]
+    assert [f["test"]["same_setup_tests"] for f in facts] == [1, 1, 2]
+    (knee_row,) = (row for row in facts[2]["metrics"] if row["metric"] == "knee_bdc")
+    assert knee_row["range_over_tests"] == [knee_row["median"], knee_row["median"]]
+
+    # Re-analyzing the second test looks only at the tests before it.
+    page.tests.setCurrentRow(1)
+    page.reanalyze_button.click()
+    wait_idle(page)
+
+    assert "Same setup" not in storage.latest_analysis(second_id).report_html
+    assert json.loads(fakes.claude.body()["messages"][0]["content"])["test"] == {
+        "usable_strokes": 3,
+        "cadence_rpm": facts[1]["test"]["cadence_rpm"],
+        "same_setup_tests": 1,
+    }
+
+
 def test_the_test_is_saved_before_claude_answers(
     storage: Storage, data_dir: Path, fakes: Fakes
 ) -> None:

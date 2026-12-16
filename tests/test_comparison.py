@@ -1,4 +1,5 @@
 import dataclasses
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -7,8 +8,16 @@ from test_report import strokes_analysis
 
 from bikefit.analysis import MeasuredStroke
 from bikefit.calibration import Calibration, Point
-from bikefit.comparison import FitTestSummary, multiple_changes_warning, power_mismatch_warning
+from bikefit.comparison import (
+    Combined,
+    FitTestSummary,
+    combine,
+    multiple_changes_warning,
+    power_mismatch_warning,
+    same_setup_run,
+)
 from bikefit.metrics import Metric, Summary
+from bikefit.presets import Preset, Range
 from bikefit.report import render_report
 from bikefit.setup_snapshot import Setup
 from bikefit.video import Clip
@@ -192,3 +201,108 @@ def test_a_measured_change_matches_the_values_shown() -> None:
     # 700.4 shows as 700 and 705.6 as 706: the change reads +6, as does the FR-27 count.
     assert "<td>Saddle height</td><td>700 mm</td><td>706 mm</td><td>+6 mm</td>" in html
     assert "2 setup fields changed since the previous test (saddle height, stem length)" in html
+
+
+def summary(
+    calibration: Calibration = CALIBRATION, setup: Setup = BEFORE, knee: float = 150.0
+) -> FitTestSummary:
+    return FitTestSummary(
+        datetime(2026, 12, 16, 11, 0, tzinfo=UTC),
+        setup,
+        calibration.measurements,
+        {Metric.KNEE_BDC: Summary(knee, 2.0)},
+    )
+
+
+def test_the_same_setup_run_ends_at_the_first_test_that_differs() -> None:
+    lowered = summary(raised(POINTS, -6))
+    older, newer = summary(knee=150.0), summary(knee=154.0)
+
+    # Latest first, as the bike's tests are read back; the run comes back oldest first.
+    run = same_setup_run([newer, older, lowered, summary(knee=140.0)], BEFORE, MEASURED)
+
+    assert run == (older, newer)
+
+
+def test_the_same_setup_run_compares_each_test_with_this_one() -> None:
+    # 4 mm steps: each within click precision of its neighbour, 8 mm from this test.
+    four_up, eight_up = summary(raised(POINTS, 4)), summary(raised(POINTS, 8))
+
+    assert same_setup_run([four_up, eight_up], BEFORE, MEASURED) == (four_up,)
+
+
+@pytest.mark.parametrize(
+    ("changes", "same"),
+    [
+        ({"notes": "Hands on the hoods."}, True),
+        ({"camera_distance_mm": 1930.0}, True),
+        ({"test_power_w": 185}, True),
+        ({"test_power_w": 186}, False),
+        ({"stem_length_mm": 110.0}, False),
+    ],
+)
+def test_the_same_setup_run_counts_fields_as_fr27_and_power_within_5_w(
+    changes: dict[str, object], same: bool
+) -> None:
+    earlier = summary(setup=dataclasses.replace(BEFORE, **changes))  # type: ignore[arg-type]
+
+    assert same_setup_run([earlier], BEFORE, MEASURED) == ((earlier,) if same else ())
+
+
+def test_the_same_setup_run_reads_no_further_than_the_first_test_that_differs() -> None:
+    def latest_first() -> Iterator[FitTestSummary]:
+        yield summary(setup=dataclasses.replace(BEFORE, stem_length_mm=110.0))
+        raise AssertionError("read past the end of the run")
+
+    assert same_setup_run(latest_first(), BEFORE, MEASURED) == ()
+
+
+def test_combining_takes_the_median_and_range_of_the_medians_as_shown() -> None:
+    run = [summary(knee=149.44), summary(knee=154.0)]
+
+    combined = combine(run, {Metric.KNEE_BDC: 151.0, Metric.KOPS: -28.0})
+
+    assert combined == {
+        Metric.KNEE_BDC: Combined(151.0, 149.4, 154.0),
+        # No earlier test measured it: this test's own.
+        Metric.KOPS: Combined(-28.0, -28.0, -28.0),
+    }
+
+
+def test_the_report_combines_same_setup_tests() -> None:  # AC-26 amendment
+    analysis = strokes_analysis(detected=20, usable=20)
+    analysis = dataclasses.replace(
+        analysis,
+        usable=tuple(MeasuredStroke(m.stroke, {Metric.KNEE_BDC: 149.0}) for m in analysis.usable),
+    )
+    run = [summary(knee=154.0), summary(knee=151.0)]
+    preset = Preset("gravel", "Gravel", {Metric.KNEE_BDC: Range(140, 150)})
+
+    html = render_report(
+        CLIP, analysis, CALIBRATION, preset, setup=BEFORE, previous=run[-1], same_setup=run
+    )
+
+    assert "<h2>Same setup</h2>" in html
+    assert "also tested 2 times just before: 2026-12-16 11:00, 2026-12-16 11:00." in html
+    assert (
+        # This test alone is within 140-150°; combined, the setup is above it.
+        "<td>Knee angle at BDC</td><td>149.0°</td><td>151.0°</td><td>149.0° to 154.0°</td>"
+        "<td>140&ndash;150°</td><td>above</td>"
+    ) in html
+    assert "Same setup as the previous test: these differences are run-to-run variation." in html
+
+
+def test_without_same_setup_tests_the_report_combines_nothing() -> None:  # AC-26 amendment
+    previous = summary(raised(POINTS, -6))
+
+    html = render_report(
+        CLIP,
+        strokes_analysis(detected=20, usable=20),
+        CALIBRATION,
+        None,
+        setup=BEFORE,
+        previous=previous,
+    )
+
+    assert "Same setup" not in html
+    assert "run-to-run" not in html

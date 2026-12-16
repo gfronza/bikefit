@@ -1,6 +1,6 @@
 import shutil
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -70,9 +70,11 @@ def analyze_for_test(
     now: Callable[[], datetime],
     progress: Progress | None = None,
     clip_name: str | None = None,
+    same_setup: Sequence[FitTestSummary] = (),
 ) -> AnalysisRecord:
     """Analyze a clip and render its report against the bike's preset and the rider's
-    profile as they are now, compared with the bike's previous test if there is one.
+    profile as they are now, compared with the bike's previous test if there is one and
+    combined with `same_setup`, the latest tests at this setup.
 
     A stored clip has a generated file name; `clip_name` is the one the rider knows it by.
     """
@@ -98,6 +100,7 @@ def analyze_for_test(
             flags,
             setup=setup,
             previous=previous,
+            same_setup=same_setup,
             clip_name=clip_name,
             profile=profile,
         ),
@@ -114,8 +117,10 @@ def recommend_for(
     model: str,
     now: Callable[[], datetime],
     make_client: ClientFactory = client_for,
+    same_setup: Sequence[FitTestSummary] = (),
 ) -> Outcome[Recommendations]:
-    """FR-29: Claude's recommendations for an analysis, or why there are none."""
+    """FR-29: Claude's recommendations for an analysis, or why there are none, from its
+    medians combined with `same_setup`, the latest tests at this setup."""
     if not record.metrics:
         return Outcome(None, "no usable strokes to base them on", ())
     facts = fit_facts(
@@ -127,6 +132,7 @@ def recommend_for(
         profile,
         record.cadence_rpm,
         record.usable_strokes,
+        same_setup,
     )
     outcome = recommend(facts, model, now, make_client)
     if outcome.value is None or (bar := outcome.value.bar) is None:

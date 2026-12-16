@@ -16,6 +16,7 @@ from bikefit.bar_position import Cockpit
 from bikefit.bike import Bike, Geometry
 from bikefit.calibration import BikeMeasurements
 from bikefit.claude import FALLBACK_BETA, ClaudeCall, Outcome, save_api_key
+from bikefit.comparison import FitTestSummary
 from bikefit.errors import StorageError
 from bikefit.fit_test import AnalysisRecord, FitTest, recommend_for
 from bikefit.metrics import Metric, Summary
@@ -399,7 +400,7 @@ def test_claude_reads_the_tests_metrics_targets_setup_geometry_and_profile() -> 
             "stem_angle_deg": -6,
             "saddle_model": "Argo",
         },
-        "test": {"usable_strokes": 12, "cadence_rpm": 89},
+        "test": {"usable_strokes": 12, "cadence_rpm": 89, "same_setup_tests": 1},
         "targets": "gravel: Gravel endurance",
         "metrics": [
             {
@@ -448,7 +449,74 @@ def test_without_a_profile_claude_is_told_there_is_none() -> None:
     )
 
     assert facts["rider"] is None
-    assert facts["test"] == {"usable_strokes": 0, "cadence_rpm": None}
+    assert facts["test"] == {"usable_strokes": 0, "cadence_rpm": None, "same_setup_tests": 1}
+
+
+def test_claude_reads_medians_combined_over_same_setup_tests() -> None:  # FR-29 amendment
+    def earlier(knee: float) -> FitTestSummary:
+        metrics = {Metric.KNEE_BDC: Summary(knee, 2.0)}
+        return FitTestSummary(NOW, Setup(180), BikeMeasurements(0, 0, 0, 0), metrics)
+
+    facts = json.loads(
+        fit_facts(
+            {Metric.KNEE_BDC: Summary(154.4, 3.2), Metric.KOPS: Summary(-28.0, 7.8)},
+            PRESET,
+            Setup(180),
+            BikeMeasurements(0, 0, 0, 0),
+            Geometry(),
+            PROFILE,
+            92.0,
+            67,
+            (earlier(149.4), earlier(156.0)),
+        )
+    )
+
+    assert facts["test"]["same_setup_tests"] == 3
+    knee, kops = facts["metrics"]
+    assert knee == {
+        "metric": "knee_bdc",
+        "name": "Knee angle at BDC",
+        "unit": "°",
+        "median": 154.4,
+        "iqr": 3.2,
+        "this_test_median": 154.4,
+        "range_over_tests": [149.4, 156.0],
+        "target": [145, 155],
+        "versus_target": "within",
+    }
+    # Earlier tests without a KOPS offset leave it as this test's own.
+    assert (kops["median"], kops["this_test_median"], kops["range_over_tests"]) == (
+        -28.0,
+        -28.0,
+        [-28.0, -28.0],
+    )
+
+
+def test_the_combined_median_decides_the_classification() -> None:  # FR-29 amendment
+    earlier = FitTestSummary(
+        NOW, Setup(180), BikeMeasurements(0, 0, 0, 0), {Metric.KNEE_BDC: Summary(156.0, 2.0)}
+    )
+
+    facts = json.loads(
+        fit_facts(
+            {Metric.KNEE_BDC: Summary(154.0, 3.0)},
+            PRESET,
+            Setup(180),
+            BikeMeasurements(0, 0, 0, 0),
+            Geometry(),
+            None,
+            None,
+            20,
+            (earlier, earlier),
+        )
+    )
+
+    (knee,) = facts["metrics"]
+    assert (knee["median"], knee["this_test_median"], knee["versus_target"]) == (
+        156.0,
+        154.0,
+        "above",
+    )
 
 
 SLOTTED = f"<body>\n<h2>Metrics</h2>\n{RECOMMENDATIONS_SLOT}\n<h2>Key positions</h2>\n</body>"

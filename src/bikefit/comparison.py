@@ -1,4 +1,5 @@
-from collections.abc import Mapping
+import statistics
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -44,6 +45,16 @@ class FitTestSummary:
     metrics: Mapping[Metric, Summary]
 
 
+@dataclass(frozen=True, slots=True)
+class Combined:
+    """A metric's medians over tests at one setup (FR-26 amendment)."""
+
+    median: float
+    """The median of the tests' medians."""
+    low: float
+    high: float
+
+
 def changed_position_fields(
     before: Setup, after: Setup, measured_before: BikeMeasurements, measured_after: BikeMeasurements
 ) -> list[str]:
@@ -87,3 +98,34 @@ def power_mismatch_warning(
         f"Test power differs from {reference} ({before.test_power_w} W, now "
         f"{after.test_power_w} W); joint angles change with effort, so compare with care."
     )
+
+
+def same_setup_run(
+    latest_first: Iterable[FitTestSummary], setup: Setup, measured: BikeMeasurements
+) -> tuple[FitTestSummary, ...]:
+    """The bike's latest tests with this test's setup, oldest first (FR-26 amendment).
+
+    Each is compared with this test, not with its neighbour, so moves under 5 mm can't add
+    up along the run. `latest_first` is read only up to the first test that differs.
+    """
+    run = []
+    for test in latest_first:
+        if (
+            changed_position_fields(test.setup, setup, test.measurements, measured)
+            or abs(test.setup.test_power_w - setup.test_power_w) > MAX_POWER_DIFFERENCE_W
+        ):
+            break
+        run.append(test)
+    return tuple(reversed(run))
+
+
+def combine(
+    run: Sequence[FitTestSummary], medians: Mapping[Metric, float]
+) -> dict[Metric, Combined]:
+    """Each of this test's medians combined with the run's, as the reports show them."""
+    combined = {}
+    for metric, median in medians.items():
+        shown = [round(t.metrics[metric].median, 1) for t in run if metric in t.metrics]
+        shown.append(round(median, 1))
+        combined[metric] = Combined(statistics.median(shown), min(shown), max(shown))
+    return combined

@@ -5,7 +5,7 @@ Claude reads the measured numbers; it never measures anything itself.
 
 import json
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from enum import StrEnum
@@ -23,6 +23,7 @@ from bikefit.claude import (
     client_for,
     settle,
 )
+from bikefit.comparison import FitTestSummary, combine
 from bikefit.metrics import Metric, Summary
 from bikefit.presets import Preset
 from bikefit.profile import Profile
@@ -85,7 +86,13 @@ bar_target: the bar move you're after from where it is now, forward_mm (negative
 bar closer to the rider) and up_mm (negative lowers it), with two or three stem and spacer \
 combinations that reach it; stem_angle_deg is against the line square to the steerer, \
 negative pointing down. BikeFit computes where each combination puts the bar. Otherwise set \
-bar_target to null."""
+bar_target to null.
+
+When test.same_setup_tests is above 1, the rider tested this setup that many times in a row: \
+each metric's median is then the median of those tests' medians, this_test_median is this \
+test's own, and range_over_tests spans the tests' medians. Differences inside that range are \
+run-to-run variation in how the rider sat and held the bar, not an effect of the setup: base \
+recommendations on the combined median."""
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -213,23 +220,35 @@ def fit_facts(
     profile: Profile | None,
     cadence_rpm: float | None,
     usable_strokes: int,
+    same_setup: Sequence[FitTestSummary] = (),
 ) -> str:
-    """FR-29's inputs as the JSON Claude reads: metrics, targets, setup, geometry, profile."""
+    """FR-29's inputs as the JSON Claude reads: metrics, targets, setup, geometry, profile.
+    With `same_setup`, each median is combined over those tests and this one."""
+    combined = combine(same_setup, {m: s.median for m, s in metrics.items()})
     rows = []
     for metric, summary in metrics.items():
         target = preset.ranges.get(metric)
         median = round(summary.median, 1)  # as the report shows it
-        rows.append(
-            {
-                "metric": metric.name.lower(),
-                "name": metric.value,
-                "unit": metric.unit,
+        row: dict[str, Any] = {
+            "metric": metric.name.lower(),
+            "name": metric.value,
+            "unit": metric.unit,
+            "median": median,
+            "iqr": round(summary.iqr, 1),
+        }
+        if same_setup:
+            both = combined[metric]
+            median = both.median
+            row |= {
                 "median": median,
-                "iqr": round(summary.iqr, 1),
-                "target": None if target is None else [target.low, target.high],
-                "versus_target": None if target is None else target.classify(median).value,
+                "this_test_median": row["median"],
+                "range_over_tests": [both.low, both.high],
             }
-        )
+        row |= {
+            "target": None if target is None else [target.low, target.high],
+            "versus_target": None if target is None else target.classify(median).value,
+        }
+        rows.append(row)
     facts = {
         "rider": None
         if profile is None
@@ -252,6 +271,7 @@ def fit_facts(
         "test": {
             "usable_strokes": usable_strokes,
             "cadence_rpm": None if cadence_rpm is None else round(cadence_rpm),
+            "same_setup_tests": len(same_setup) + 1,
         },
         "targets": f"{preset.name}: {preset.description}",
         "metrics": rows,

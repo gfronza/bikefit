@@ -30,7 +30,7 @@ from bikefit.calibration_view import PointClicker, click_points
 from bikefit.camera import ContinuityCamera
 from bikefit.claude import ClientFactory, Outcome, client_for
 from bikefit.clips import delete_clip
-from bikefit.comparison import FitTestSummary
+from bikefit.comparison import FitTestSummary, same_setup_run
 from bikefit.errors import BikeError, BikefitError, FormError, PresetError, StorageError
 from bikefit.explanation import Explanation, explain_tests, render_explanation
 from bikefit.fit_test import (
@@ -307,6 +307,7 @@ class FitTestPage(QWidget):
         bike = self._storage.load_bikes()[bike_id]
         profile = self._storage.load_profile()
         previous = self._previous_test(bike_id, before=None)
+        same_setup = self._same_setup(bike_id, None, setup, calibration)
         created_at = self._clock()
 
         def work(progress: Progress) -> tuple[AnalysisRecord, str]:
@@ -321,6 +322,7 @@ class FitTestPage(QWidget):
                 self._track_with,
                 self._clock,
                 progress,
+                same_setup=same_setup,
             )
             return record, store_clip(clip.path, self._data_dir / "clips")
 
@@ -358,6 +360,7 @@ class FitTestPage(QWidget):
         bike = self._storage.load_bikes()[bike_id]
         profile = self._storage.load_profile()
         previous = self._previous_test(bike_id, before=test_id)
+        same_setup = self._same_setup(bike_id, test_id, test.setup, test.calibration)
 
         def work(progress: Progress) -> AnalysisRecord:
             return analyze_for_test(
@@ -372,6 +375,7 @@ class FitTestPage(QWidget):
                 self._clock,
                 progress,
                 clip_name=test.clip_name,
+                same_setup=same_setup,
             )
 
         def save(result: object) -> None:
@@ -406,6 +410,7 @@ class FitTestPage(QWidget):
         bike = self._storage.load_bikes()[bike_id]
         profile = self._storage.load_profile()
         model = self._storage.model_id()
+        same_setup = self._same_setup(bike_id, test_id, test.setup, test.calibration)
 
         def work(progress: Progress) -> Outcome[Recommendations]:
             # Runs on the worker thread: everything it reads was loaded above.
@@ -419,6 +424,7 @@ class FitTestPage(QWidget):
                 model,
                 self._clock,
                 self._make_client,
+                same_setup,
             )
 
         def save(result: object) -> None:
@@ -601,6 +607,18 @@ class FitTestPage(QWidget):
         if not (earlier := [i for i in tests if before is None or i < before]):
             return None
         return self._summary(bike_id, max(earlier))
+
+    def _same_setup(
+        self, bike_id: int, before: int | None, setup: Setup, calibration: Calibration
+    ) -> tuple[FitTestSummary, ...]:
+        """The latest tests before test `before` (or all, for a new one) at this setup."""
+        earlier = sorted(
+            (i for i in self._storage.load_tests(bike_id) if before is None or i < before),
+            reverse=True,
+        )
+        # Lazy, so only the run's reports and one more are read from the database.
+        summaries = (self._summary(bike_id, test_id) for test_id in earlier)
+        return same_setup_run(summaries, setup, calibration.measurements)
 
     def view_report(self) -> None:
         """One test's report, or 2 to 3 tests side by side (FR-26 amendment)."""
