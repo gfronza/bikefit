@@ -79,7 +79,7 @@ is slightly rolled. Every "horizontal" and "vertical" below is relative to road 
 | Stroke | One full crank revolution, BDC to BDC. |
 | Saddle height | Straight-line distance from bottom bracket (BB) centre to the clicked saddle-top point. |
 | Saddle setback | Horizontal distance from BB centre to the clicked saddle-nose point. Positive means behind the BB. |
-| Saddle-to-bar reach / drop | Horizontal / vertical distance from saddle nose to the clicked bar contact point. Drop is positive when the bar is below the saddle. |
+| Saddle-to-bar reach / drop | Horizontal / vertical distance from saddle nose to the clicked bar contact point. Drop is positive when the bar is below the saddle. Amended 2026-12-16: now saddle-to-hood reach / drop, to the clicked front tip of the brake hood (FR-7). |
 | KOPS offset | Horizontal distance from the knee landmark to the pedal spindle at 3 o'clock. Positive means the knee is ahead of the spindle. |
 
 Amended 2026-12-13: 3 o'clock is the frame where the **ankle** is farthest forward, not the toe.
@@ -166,6 +166,13 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
     Reason: the frame is shown at about half size, so a click lands only to about 2 frame
     pixels. On the rider's first real tests the axle line's angle varied by 0.8° between
     calibrations of the same bike, and each 0.1° moved setback by about 1.1 mm.
+  - Amended 2026-12-16: the last click is the front tip of the brake hood, not the bar contact
+    point. Calibrations made before keep their clicks and are marked as clicked at the top of
+    the hood. Reach and drop are compared only between tests clicked at the same point;
+    otherwise the comparison shows them as not comparable and they don't count as a change
+    (FR-27, FR-33). Reason: the top of the hood is under the rider's palm, so its spot can't be
+    found twice; on the rider's tests reach varied by 6 to 16 mm with nothing moved. The tip
+    is a sharp corner that stays visible ahead of the hand.
 - **FR-8:** The system shall compute the scale in mm per pixel as the wheelbase divided by the
   pixel distance between the two axle points. The wheelbase comes from the bike's geometry, or
   from a value the user enters for the test.
@@ -554,6 +561,9 @@ Reason: toes point down late in the downstroke, so on a real clip the toe peaked
   setback, reach and drop equal the values computed by hand within 0.5 mm.
 - **AC-10:** Given the rider's bike, when calibrated on a real capture, then saddle height and
   setback are within 5 mm of tape-measure values.
+  - Amended 2026-12-16: given a test clicked at the top of the hood and the next at the hood
+    tip 40 mm further forward, then the comparison shows reach as not comparable and no
+    setup change is counted for it.
 - **AC-11:** Given D = 3000 mm and L = 120 mm, then the body scale equals 0.96 × the bike-plane
   scale.
   - Amended 2026-12-15: given a hip width of 300 mm, then L = 150 mm and, at D = 3000 mm, the
